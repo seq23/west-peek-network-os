@@ -587,3 +587,33 @@ select {
 @media (max-width:760px) { .hero-copy,.status-card { padding:18px; } }
 .add-mode-tabs { margin-bottom:16px; }
 .add-mode-tabs button { min-width:150px; }
+
+/* Forms and Give and Take (28 Nov 2026) */
+.first-run { margin-bottom: 16px; }
+.first-run .numbered { list-style: decimal; padding-left: 22px; display: grid; gap: 6px; }
+.error-notice { border-color: var(--wp-danger-line); background: var(--wp-danger-bg); color: var(--wp-danger); }
+.error-notice ul { margin: 6px 0 0; padding-left: 18px; }
+.check-row { display: flex; align-items: flex-start; gap: 8px; font-weight: 650; line-height: 1.4; margin: 8px 0; }
+.check-row input { width: auto; margin-top: 3px; flex: none; }
+.small { font-size: 13px; }
+.badge.status-open, .badge.status-approved, .badge.status-introduced { background: var(--wp-badge-good-bg); color: var(--wp-good); }
+.badge.status-waiting, .badge.status-draft { background: var(--wp-badge-warn-bg); color: var(--wp-warn); }
+.badge.status-declined, .badge.status-taken_down, .badge.status-closed { background: var(--wp-danger-bg); color: var(--wp-danger); }
+.question-editor { border: 1px solid var(--wp-line); border-radius: 14px; padding: 12px; margin: 0 0 12px; min-width: 0; }
+.question-editor legend { font-weight: 800; padding: 0 6px; }
+.forms-editor, .forms-editor > * { min-width: 0; }
+.form-preview p { overflow-wrap: anywhere; }
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; margin: 12px 0; }
+.answers-table { border-collapse: collapse; min-width: 640px; width: 100%; }
+.answers-table th, .answers-table td { text-align: left; vertical-align: top; padding: 8px 10px; border-bottom: 1px solid var(--wp-line); font-size: 14px; overflow-wrap: anywhere; }
+.ask-words { font-size: 20px; line-height: 1.3; margin: 4px 0 8px; overflow-wrap: anywhere; }
+.private-line { overflow-wrap: anywhere; }
+.reviewer-field { max-width: 260px; }
+.offer-row p { margin: 6px 0; overflow-wrap: anywhere; }
+.community-housekeeping { margin-top: 16px; }
+.community-housekeeping li { overflow-wrap: anywhere; }
+.record-card .record-header { display: flex; justify-content: space-between; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.give-take-filters .segmented { flex-wrap: wrap; overflow: visible; max-width: 100%; }
+.give-take-filters .segmented button { flex: 1 1 auto; }
+.offer-row > strong, .offer-row > span { display: block; overflow-wrap: anywhere; }
+.give-take-ask h3 { margin-top: 18px; }

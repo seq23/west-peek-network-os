@@ -19,6 +19,12 @@ const PUBLIC_PREFIXES = [
   // {"ok":true,"sheet":"failed"}. tests/domain/site-form-intake.mjs now
   // drives this middleware for both directions.
   '/api/intake/site-form',
+  // The Forms and Give and Take doors joinwestpeek.com calls server to server (Scooter, 28 Nov
+  // 2026). Each checks the same shared secret as site-form itself; none has a session. The screens'
+  // own APIs (/api/forms, /api/give-take, /api/community) are NOT listed: they need a sign-in.
+  '/api/intake/forms/',
+  '/api/intake/form-response',
+  '/api/intake/give-take',
   '/api/triggers/check',
   '/e/',
   '/assets/'

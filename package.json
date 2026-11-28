@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "West Peek Network OS — private internal relationship intelligence app for adding people to the West Peek Network.",
+  "description": "West Peek Network OS \u2014 private internal relationship intelligence app for adding people to the West Peek Network.",
   "scripts": {
     "build": "tsc -b && vite build",
     "cf:secrets:audit": "node scripts/cloudflare-secret-audit.mjs",
@@ -31,7 +31,7 @@
     "test:pitchlab-profile-lead": "node tests/domain/pitch-lab-profile-lead.mjs",
     "typecheck": "tsc --noEmit",
     "validate:9c": "npm run test:pitchlab-handoff",
-    "validate:all": "npm run validate:secrets && npm run validate:oauth-connect-contract && npm run validate:provider-error-contract && npm run validate:tier4-cleanup-contract && npm run test:ai-helper-approval-flow && npm run test:critical-ui-data-flow && npm run test:display-normalization && npm run test:latest-record && npm run test:contact-list && npm run validate:trigger-sheet-proof && npm run test:domain && npm run test:pitchlab-handoff && npm run test:pitchlab-profile-lead && npm run test:event-database-intake && npm run build",
+    "validate:all": "npm run validate:secrets && npm run validate:oauth-connect-contract && npm run validate:provider-error-contract && npm run validate:tier4-cleanup-contract && npm run test:ai-helper-approval-flow && npm run test:critical-ui-data-flow && npm run test:display-normalization && npm run test:latest-record && npm run test:contact-list && npm run validate:trigger-sheet-proof && npm run test:domain && npm run test:pitchlab-handoff && npm run test:pitchlab-profile-lead && npm run test:event-database-intake && npm run test:community && npm run build",
     "validate:env": "node scripts/validate-env.mjs",
     "validate:everything": "node scripts/validate-everything.mjs --tier=1",
     "validate:release": "npm run validate:all && npm run build",
@@ -153,7 +153,10 @@
     "sheets:migrate-schema": "node scripts/sheets/migrate-schema.mjs",
     "gmail:forward-only:generate-seeds": "node scripts/testing/generate-forward-only-gmail-seeds.mjs",
     "test:gmail-forward-only-seed-generator": "node tests/integration/forward-only-gmail-seed-generator.mjs",
-    "test:site-form-intake": "node tests/domain/site-form-intake.mjs"
+    "test:site-form-intake": "node tests/domain/site-form-intake.mjs",
+    "test:community": "node tests/domain/community-forms-give-take.mjs",
+    "first-run": "node scripts/community/first-run.mjs",
+    "community:local-preview": "node scripts/community/local-preview.mjs"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

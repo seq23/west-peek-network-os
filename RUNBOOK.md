@@ -23,6 +23,7 @@ sheet app".
 | Route | Called by |
 |---|---|
 | `functions/api/intake/site-form.ts` | join-west-peek-main's lead handler — every West Peek website form lands on the `contacts` tab |
+| `functions/api/intake/forms/[slug].ts`, `functions/api/intake/form-response.ts`, `functions/api/intake/give-take/index.ts`, `functions/api/intake/give-take/board.ts` | join-west-peek-main (`functions/_lib/network-os.mjs`): joinwestpeek.com/f/<form>, /update and Give and Take. Same shared secret as site-form |
 | `functions/api/intake/pitch-lab.ts`, `functions/api/intake/pitch-lab-profile.ts` | west-peek-pitch-lab (see `docs/PITCH_LAB_HANDOFF_CONTRACT.md`) |
 | `functions/api/sheets/snapshot.ts`, `functions/api/intake/create.ts` | West Peek OS's Network OS client |
 
@@ -48,6 +49,21 @@ sheet app".
 - **Branches are `work/*`; merge only when every check is green, never `--admin`** (`AGENTS.md`).
 - **Ask, don't decide**: who is on the allowlist, brand, copy meaning, anything that changes which
   tab a caller's data lands on. Code, tests, validators, docs: decide and record in the PR.
+
+## Forms and Give and Take (Scooter, 28 Nov 2026)
+- Two left-menu screens: **Forms** (`src/ui/Forms.tsx`) and **Give and Take** (`src/ui/GiveTake.tsx`), over the
+  sheet tabs `forms`, `form_responses` and `give_take`. Rules live in `functions/_shared/community.ts` (pure),
+  I/O in `functions/_shared/communityStore.ts`; screen APIs under `functions/api/forms/`, `functions/api/give-take/`,
+  `functions/api/community/` (sign-in required).
+- The three tabs are created on first use by `createMissingTabs` (`functions/_shared/sheets.ts`) when the sheet
+  does not have them, with exactly their contract headers. An existing tab is never altered.
+- **Form answers and Give and Take asks/offers write `form_responses` / `give_take` plus an `intake_queue` item,
+  never `contacts`** — a reviewer converts them in the Intake Queue (his item 3).
+- Retention (his answers): answers 24 months after their form closes; asks and offers 12 months after they end;
+  "Delete answers" has a 30-day undo; contacts are never deleted by it. It runs whenever either screen opens
+  (at most every 6 hours per server) and on "Run the retention check now".
+- TEST entries (`test: true` from a joinwestpeek.com preview) show on the board only when this Network OS is a
+  branch preview; "Clear TEST entries" deletes them.
 
 ## How to make a change
 1. Branch `work/<slug>` off `main`.
@@ -82,6 +98,8 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | `scripts/sheets/validate-schema-contract.mjs` | writes use canonical sheet headers |
 | `tests/integration/trigger-sheet-safety.mjs` | Gmail trigger to sheet writes stay safe (`npm run validate:trigger-sheet-proof`) |
 | `scripts/check-no-plaintext-secrets.mjs` | no plaintext secrets committed |
+| `tests/domain/community-forms-give-take.mjs` (`npm run test:community`) | Forms and Give and Take end to end on the shipping handlers over an in-memory sheet: gates, draft/publish/close, the FORM contract, answers to review not contacts, the anonymous board, both-yes intros, exports, retention, TEST clearing, outages |
+| `scripts/community/first-run.mjs` (`npm run first-run -- --url <preview>`) | a deployed Network OS keeps its sign-in and door gates; then Scooter's first session in a real browser on the built app (fake sheet): make, save, reload, publish a form, see a TEST answer; approve a TEST ask, reload, board carries no name. Prints `FIRST_RUN OK` |
 
 Prove a new guard negatively before merging: plant the defect, watch it fail, remove it.
 
@@ -90,6 +108,9 @@ Prove a new guard negatively before merging: plant the defect, watch it fail, re
 Derived by Porter from this repo's `package.json` because the RUNBOOK had no such section. Edit it freely — a human's list here wins over the derivation, and a job that needs a data-op the repo lacks writes the script and names it here in the same PR.
 
 - `build` — `tsc -b && vite build`
+- `first-run` — `node scripts/community/first-run.mjs` (pass `--url <preview>`)
+- `test:community` — `node tests/domain/community-forms-give-take.mjs`
+- `community:local-preview` — `node scripts/community/local-preview.mjs` (local app over a fake sheet; never a real one)
 - `test:ai-helper-approval-flow` — `node tests/integration/ai-helper-approval-flow.mjs`
 - `test:contact-list` — `node --experimental-strip-types tests/domain/contact-list.mjs`
 - `test:critical-ui-data-flow` — `node tests/integration/critical-ui-data-flow.mjs`
