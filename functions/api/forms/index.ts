@@ -1,9 +1,10 @@
 /**
- * GET  /api/forms  every form with its answer count, plus the retention check's last result
+ * GET  /api/forms  every form with its answer count, the retention check's last result, and
+ *                  update_template (today's Update, word for word; the one copy is community.ts)
  * POST /api/forms  create a form (a draft) or save its title, introduction and questions
  * Signed-in operators only. Editing an open form changes its joinwestpeek.com page on the next load.
  */
-import { responseDeleteAt, s, truthy, validateFormInput, parseQuestions } from '../../_shared/community';
+import { responseDeleteAt, s, truthy, updateTemplate, validateFormInput, parseQuestions } from '../../_shared/community';
 import { append, findRow, json, operator, prepare, rows, runRetention, storeUnavailable, update, type CommunityEnv } from '../../_shared/communityStore';
 
 type Ctx = { request: Request; env: CommunityEnv };
@@ -27,7 +28,7 @@ export async function onRequestGet({ request, env }: Ctx) {
         next_delete_at: deleteDates[0] || ''
       };
     }).sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at));
-    return json({ ok: true, forms: list, retention });
+    return json({ ok: true, forms: list, retention, update_template: updateTemplate() });
   } catch (error) {
     return storeUnavailable(error);
   }

@@ -74,23 +74,40 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
   return { form_responses: doomedResponses.length, give_take: doomedGt.length, intake_queue: doomedIntake.length };
 }
 
-let lastRetentionRun = 0;
-let lastRetentionResult: Record<string, unknown> | null = null;
+/** Per sheet, so a preview sheet and the production sheet each keep their own 6-hour clock. */
+const lastRetention = new Map<string, { at: number; result: Record<string, unknown> }>();
 
 /**
  * Carry out the retention rules: answers 24 months after their form closed (or 30 days after
  * "Delete answers"), asks and offers 12 months after they ended. Run whenever Forms or Give and
- * Take is opened (at most every 6 hours per server) and on "Run retention now"; returns what it did.
+ * Take is opened, on every joinwestpeek.com door call (retentionQuietly), at most every 6 hours
+ * per server and sheet, and on "Run retention now"; returns what it did.
  */
 export async function runRetention(env: RuntimeEnv, options: { force?: boolean; now?: string } = {}) {
-  if (!options.force && Date.now() - lastRetentionRun < 6 * 3600_000 && lastRetentionResult) return lastRetentionResult;
+  const key = s(env.GOOGLE_SHEET_ID);
+  const last = lastRetention.get(key);
+  if (!options.force && last && Date.now() - last.at < 6 * 3600_000) return last.result;
   const now = options.now || new Date().toISOString();
   const [forms, responses, giveTake] = await Promise.all([rows(env, 'forms'), rows(env, 'form_responses'), rows(env, 'give_take')]);
   const due = dueForDeletion(forms.map((r) => r.record), responses.map((r) => r.record), giveTake.map((r) => r.record), now);
   const deleted = due.responseIds.length || due.gtIds.length ? await deleteRecords(env, due) : { form_responses: 0, give_take: 0, intake_queue: 0 };
-  lastRetentionRun = Date.now();
-  lastRetentionResult = { checked_at: now, checked: { forms: forms.length, form_responses: responses.length, give_take: giveTake.length }, deleted };
-  return lastRetentionResult;
+  const result = { checked_at: now, checked: { forms: forms.length, form_responses: responses.length, give_take: giveTake.length }, deleted };
+  lastRetention.set(key, { at: Date.now(), result });
+  return result;
+}
+
+/**
+ * The retention rules, run from the doors joinwestpeek.com calls on every form page load, answer and
+ * board read, so deletion happens on its dates with nobody opening Network OS and no scheduler.
+ * Throttled like runRetention. A failure is logged and never fails the door: the person's answer is
+ * still saved, and the next call tries again (the throttle is only set on success).
+ */
+export async function retentionQuietly(env: RuntimeEnv) {
+  try {
+    await runRetention(env);
+  } catch (error) {
+    console.error('community retention', JSON.stringify({ detail: (error instanceof Error ? error.message : String(error)).slice(0, 300) }));
+  }
 }
 
 /** Every TEST entry (the end-to-end test's fake answers, asks and offers), with its intake items. */

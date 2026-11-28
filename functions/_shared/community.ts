@@ -152,13 +152,15 @@ export function currentUpdateForm(rows: Row[]) {
 }
 
 /**
- * Today's Update questions on joinwestpeek.com/update, word for word, so the first Update made in
- * Forms loses nothing ("This is also where I make Update forms"). Name and email are on every form.
+ * Today's Update on joinwestpeek.com/update (sites/community/update.html), word for word: its
+ * opening paragraph, its questions, and its hints as help text, so the first Update made in Forms
+ * loses nothing ("This is also where I make Update forms"). Name and email are on every form.
+ * The ONE copy: GET /api/forms serves it as update_template and the Forms screen starts from it.
  */
 export function updateTemplate() {
   return {
     title: 'The Update', kind: 'update' as const, slug: 'the-update',
-    intro: 'Tell us what is going on with you and your work.',
+    intro: "The Update is the lifeblood of West Peek \u2014 a safe space to share wins, big or small, ask for help, and talk through what's actually going on with what you're building. From what you share, we make the introductions, curate the workshops, and extend the dinner invites that fit where you are right now. We want you to feel less lonely as you build. It is not our independence but our interconnectedness that gets us there.",
     questions: [
       { id: 'company', type: 'short', label: 'Company or Project', required: false },
       { id: 'role', type: 'short', label: 'Role or Title', required: false },
@@ -166,8 +168,8 @@ export function updateTemplate() {
       { id: 'win_or_progress', type: 'long', label: 'Win or Progress', required: false },
       { id: 'help_needed', type: 'long', label: 'Help Needed', required: false },
       { id: 'current_challenge', type: 'long', label: 'Current Challenge', required: false },
-      { id: 'introduction_requested', type: 'short', label: 'Introduction Requested', required: false },
-      { id: 'workshop_topics', type: 'short', label: 'Workshop Topics', required: false },
+      { id: 'introduction_requested', type: 'short', label: 'Introduction Requested', help: 'Who would help right now?', required: false },
+      { id: 'workshop_topics', type: 'short', label: 'Workshop Topics', help: 'What would you want a workshop on?', required: false },
       { id: 'dinner_city', type: 'short', label: 'Your city', help: 'When enough of us are in the same city - or passing through - we put a table together.', required: false },
       { id: 'community_shoutout', type: 'long', label: "Shout out someone you're proud of and want to hype up.", required: false },
       { id: 'okay_to_share_publicly', type: 'choice', label: 'Can we share your wins with the broader community in our newsletter?', required: false, options: ['Yes', 'No'] },
@@ -243,7 +245,7 @@ export function readGiveTake(payload: Row, rows: Row[]): { ok: true; kind: 'ask'
 
 /**
  * The public board: approved asks only, the approved words only. Never a name, an email, an offer,
- * a reviewer or a row id. TEST asks show only on a preview Network OS, never on production.
+ * a reviewer or a row id. TEST asks show only when includeTest (boardIncludesTest below).
  */
 export function boardRows(rows: Row[], includeTest: boolean) {
   return rows
@@ -373,6 +375,16 @@ export const GIVE_TAKE_EXPORT_HEADERS = ['kind', 'status', 'created_at', 'name',
 export function giveTakeCsv(rows: Row[], kind: 'ask' | 'offer' | 'all') {
   const picked = rows.filter((r) => kind === 'all' || s(r.kind) === kind).map((r) => ({ ...r, test: truthy(r.test) ? 'TEST' : '' }));
   return toCsv(GIVE_TAKE_EXPORT_HEADERS, picked);
+}
+
+/**
+ * Whether the board door returns TEST asks: on a Network OS branch preview always; on production
+ * only when the secret-holding caller asks with ?include_test=1, which only a joinwestpeek.com
+ * PREVIEW sends (its fake-entry run against production Network OS). The production site never asks,
+ * so the public board never carries a TEST ask.
+ */
+export function boardIncludesTest(url: URL) {
+  return isPreviewHost(url.hostname) || url.searchParams.get('include_test') === '1';
 }
 
 /** Network OS's own host decides whether TEST records are shown: only a branch preview shows them. */

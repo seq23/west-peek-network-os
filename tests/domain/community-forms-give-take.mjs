@@ -12,6 +12,7 @@
  * run at tier1 in _repo_validation_matrix.json (the CI gate). Exits non-zero on the first failure.
  */
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { fakeGoogle, loadFunctions, makeApp, sessionCookie, throwawayKey } from '../integration/community-harness.mjs';
 
 let checks = 0;
@@ -20,7 +21,8 @@ const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks += 1; };
 
 const fns = await loadFunctions();
 const { community } = fns;
-const SECRET = 'test-intake-secret-0123456789abcdef';
+// Fresh fakes on every run: never a real key, and never a literal the secret scan must allow.
+const SECRET = randomBytes(24).toString('hex');
 const SESSION = 'test-session-secret-0123456789abcdef';
 const HEAD = Object.fromEntries(Object.entries((await import('../../_sheets_schema_contract.json', { with: { type: 'json' } })).default.tabs).map(([k, v]) => [k, v.headers]));
 
@@ -54,7 +56,7 @@ const rowsOf = (name) => { const [h = [], ...r] = tab(name); return r.map((row) 
 {
   const noSecret = await call('GET', '/api/intake/forms/anything', undefined, { secret: false });
   eq(noSecret.status, 401, 'a door without the shared secret is refused 401');
-  const wrong = await call('POST', '/api/intake/form-response', { submission_id: 'x' }, { secret: 'wrong-secret-wrong-secret-0000' });
+  const wrong = await call('POST', '/api/intake/form-response', { submission_id: 'x' }, { secret: randomBytes(24).toString('hex') });
   eq(wrong.status, 401, 'a door with the wrong secret is refused 401');
   const unconfigured = await makeApp(fns, { ...world.env, WP_NETWORK_OS_INTAKE_SECRET: '' })(new Request('https://network.joinwestpeek.com/api/intake/give-take/board', { headers: { 'x-wp-network-os-intake-secret': SECRET } }));
   eq(unconfigured.status, 503, 'a door with no secret configured on this deployment refuses 503, never opens');
@@ -193,6 +195,11 @@ let responseId;
   await op('POST', '/api/forms', t);
   const upd = (await op('GET', '/api/forms')).data.forms.find((f) => f.kind === 'update');
   eq(upd.questions.map((q) => q.label).slice(0, 3), ['Company or Project', 'Role or Title', 'City'], "the Update template copies today's questions word for word");
+  const served = (await op('GET', '/api/forms')).data.update_template;
+  eq(served, JSON.parse(JSON.stringify(t)), 'the Forms screen gets the Update template from the API, the one copy in community.ts');
+  eq(t.questions.find((q) => q.id === 'introduction_requested').help, 'Who would help right now?', "the live page's hint on Introduction Requested is carried over");
+  eq(t.questions.find((q) => q.id === 'workshop_topics').help, 'What would you want a workshop on?', "the live page's hint on Workshop Topics is carried over");
+  ok(t.intro.startsWith('The Update is the lifeblood of West Peek'), "the introduction is the live page's own words");
   await op('POST', '/api/forms/status', { form_id: upd.form_id, action: 'publish' });
   const cur = await call('GET', '/api/intake/forms/current-update');
   eq([cur.status, cur.data.form.slug, cur.data.form.kind], [200, 'the-update', 'update'], 'the open Update form is served as current-update');
@@ -265,6 +272,12 @@ let ask;
   eq((await call('GET', '/api/intake/give-take/board')).data.asks.length, 0, 'a TEST ask never shows on the production board');
   eq((await call('GET', '/api/intake/give-take/board', undefined, { host: 'https://work-wpc-e1d13d5c.west-peek-network-os.pages.dev' })).data.asks.length, 1, 'a TEST ask shows on a preview board, for the end-to-end test');
   eq((await call('GET', '/api/intake/give-take/board', undefined, { host: 'https://west-peek-network-os.pages.dev' })).data.asks.length, 0, 'the bare pages.dev alias is production, so no TEST asks there');
+  // The fake-entry run after landing: a joinwestpeek.com PREVIEW asks production Network OS for TEST asks.
+  const withTest = await call('GET', '/api/intake/give-take/board?include_test=1');
+  eq(withTest.data.asks.map((a) => a.ask), ['TEST ask'], 'production returns the TEST ask only to a caller that asks with include_test=1 (a joinwestpeek.com preview)');
+  ok(!/test-asker@|"TEST"/.test(withTest.text), 'and still carries no name or email');
+  eq((await call('GET', '/api/intake/give-take/board?include_test=true')).data.asks.length, 0, 'only include_test=1 turns it on, nothing looser');
+  eq((await call('GET', '/api/intake/give-take/board?include_test=1', undefined, { secret: false })).status, 401, 'include_test=1 without the shared secret is still refused');
 
   const exp = await op('GET', '/api/give-take/export?kind=all');
   ok(exp.text.includes('"ask"') && exp.text.includes('"offer"') && exp.text.includes('gil@example.com'), 'export of both carries asks and gives');
@@ -319,6 +332,30 @@ let ask;
   const access = await op('GET', '/api/community/admin');
   eq(access.data.sign_ins, ['scooter@westpeek.ventures', 'sequoia@westpeek.ventures', 'info@westpeek.ventures'], 'who can sign in is read from the allowlist');
   ok(access.data.sheet_shared_with.some((p) => p.who === 'sequoia@westpeek.ventures' && p.role === 'owner'), "who the sheet is shared with is read from Google Drive");
+}
+
+// ---------------------------------------------------------------- 6b. retention runs from the doors, with nobody opening Network OS
+{
+  world = freshWorld();
+  await op('POST', '/api/forms', { title: 'Old Form', questions: [{ type: 'short', label: 'Q' }] });
+  const old = (await op('GET', '/api/forms')).data.forms[0];
+  await op('POST', '/api/forms/status', { form_id: old.form_id, action: 'publish' });
+  await call('POST', '/api/intake/form-response', { submission_id: 'old1', form_slug: 'old-form', name: 'Olga', email: 'olga@example.com', answers: [{ id: 'q', value: 'x' }], newsletter: 'no' });
+  await op('POST', '/api/forms/status', { form_id: old.form_id, action: 'close' });
+  // Backdate the close 25 months, as if the form closed long ago; nobody opens Forms after that.
+  const [fh, ...fr] = world.google.state.tabs.forms;
+  fr[0][fh.indexOf('closed_at')] = new Date(Date.now() - 25 * 31 * 86400_000).toISOString();
+  eq(rowsOf('form_responses').length, 1, 'the old answer is still there before any door is called');
+  const contactsBefore = JSON.stringify(tab('contacts'));
+  // Opening Forms above already ran this sheet's 6-hour check; the same sheet under a new id starts a
+  // fresh clock, as a new server would, so the next run is the door's own.
+  world.env.GOOGLE_SHEET_ID = `${world.env.GOOGLE_SHEET_ID}_later`;
+  world.app = makeApp(fns, world.env);
+  const page = await call('GET', '/api/intake/forms/old-form');
+  eq(page.status, 200, 'the form page door answers as usual');
+  eq(rowsOf('form_responses').length, 0, 'a joinwestpeek.com door call carried out the 24-month deletion, with nobody opening Network OS');
+  ok(!rowsOf('intake_queue').some((r) => r.source === 'site_form_answers'), 'its Intake Queue item went with it');
+  eq(JSON.stringify(tab('contacts')), contactsBefore, 'and contacts were not touched');
 }
 
 // ---------------------------------------------------------------- 7. outages and broken data

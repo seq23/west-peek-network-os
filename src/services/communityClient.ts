@@ -25,7 +25,8 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 }
 const post = <T,>(url: string, body: unknown) => call<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
-export const listForms = () => call<{ forms: FormSummary[]; retention: Retention }>('/api/forms');
+export type FormTemplate = { title: string; slug: string; intro: string; kind: 'standard' | 'update'; questions: Array<Partial<Question> & { id: string; type: QuestionType; label: string }> };
+export const listForms = () => call<{ forms: FormSummary[]; retention: Retention; update_template: FormTemplate }>('/api/forms');
 export const saveForm = (form: Partial<FormSummary> & { expected_updated_at?: string }) => post<{ form_id: string; updated_at: string; created?: boolean }>('/api/forms', form);
 export const setFormStatus = (form_id: string, action: 'publish' | 'close' | 'reopen') => post<{ status: string }>('/api/forms/status', { form_id, action });
 export const listAnswers = (form_id: string) => call<{ responses: FormAnswer[] }>(`/api/forms/responses?form_id=${encodeURIComponent(form_id)}`);

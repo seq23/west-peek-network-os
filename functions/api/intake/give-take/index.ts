@@ -7,9 +7,12 @@
  * reviews every ask before it appears anywhere"). An offer is refused 404 ask_not_found (unknown or
  * not approved), 409 own_ask or 409 already_offered. Each also gets an Intake Queue item. A retry
  * with the same submission_id returns the row it already made.
+ * Known limit: the duplicate check reads, then appends. Two retries of the SAME submission arriving
+ * in the same instant could both write; lead.js sends each submission once, so this is accepted and
+ * a reviewer sees the twin in the Intake Queue (same submission_id) and dismisses it.
  */
 import { DEFAULT_REVIEWER, publicId, readGiveTake, s, truthy } from '../../../_shared/community';
-import { append, doorGate, intakeRow, json, prepare, rows, storeUnavailable, type CommunityEnv } from '../../../_shared/communityStore';
+import { append, doorGate, intakeRow, json, prepare, retentionQuietly, rows, storeUnavailable, type CommunityEnv } from '../../../_shared/communityStore';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../../_shared/siteFormContact';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
@@ -22,6 +25,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
   if (!submissionId) return json({ ok: false, error_code: 'missing_submission_id' }, { status: 400 });
   try {
     await prepare(env);
+    await retentionQuietly(env);
     const all = await rows(env, 'give_take');
     const seen = all.find((r) => s(r.record.submission_id) === submissionId);
     if (seen) return json({ ok: true, id: s(seen.record.public_id), result: 'duplicate_ignored' });

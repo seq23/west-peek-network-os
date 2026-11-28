@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { Header } from './App';
 import { CommunityHousekeeping } from './CommunityHousekeeping';
 import { friendlyWhen } from './format';
-import { deleteAnswers, formExportUrl, listAnswers, listForms, saveForm, setFormStatus, type FormAnswer, type FormSummary, type Question, type QuestionType, type Retention } from '../services/communityClient';
+import { deleteAnswers, formExportUrl, listAnswers, listForms, saveForm, setFormStatus, type FormAnswer, type FormSummary, type FormTemplate, type Question, type QuestionType, type Retention } from '../services/communityClient';
 
 const TYPE_LABELS: Record<QuestionType, string> = { short: 'Short answer', long: 'Long answer', email: 'Email address', choice: 'Pick one', checkboxes: 'Pick any' };
 const NEWSLETTER_LABEL = 'Send me West Peek news and event invites (optional).';
@@ -15,24 +15,14 @@ const newKey = () => `q${++keySeq}`;
 const toDraft = (f: FormSummary): Draft => ({ form_id: f.form_id, title: f.title, slug: f.slug, intro: f.intro, kind: f.kind, status: f.status, updated_at: f.updated_at, questions: f.questions.map((q) => ({ ...q, help: q.help || '', options: q.options || [], optionsText: (q.options || []).join('\n'), key: newKey() })) });
 const blank = (): Draft => ({ title: '', slug: '', intro: '', kind: 'standard', status: 'draft', questions: [{ id: '', type: 'short', label: '', help: '', required: false, options: [], optionsText: '', key: newKey() }] });
 
-/** Today's Update questions on joinwestpeek.com/update, word for word (functions/_shared/community.ts updateTemplate). */
-function updateDraft(): Draft {
-  const q = (id: string, type: QuestionType, label: string, help = '', options: string[] = []) => ({ id, type, label, help, required: false, options, optionsText: options.join('\n'), key: newKey() });
-  return { title: 'The Update', slug: 'the-update', intro: 'Tell us what is going on with you and your work.', kind: 'update', status: 'draft', questions: [
-    q('company', 'short', 'Company or Project'), q('role', 'short', 'Role or Title'), q('city', 'short', 'City'),
-    q('win_or_progress', 'long', 'Win or Progress'), q('help_needed', 'long', 'Help Needed'), q('current_challenge', 'long', 'Current Challenge'),
-    q('introduction_requested', 'short', 'Introduction Requested'), q('workshop_topics', 'short', 'Workshop Topics'),
-    q('dinner_city', 'short', 'Your city', 'When enough of us are in the same city - or passing through - we put a table together.'),
-    q('community_shoutout', 'long', "Shout out someone you're proud of and want to hype up."),
-    q('okay_to_share_publicly', 'choice', 'Can we share your wins with the broader community in our newsletter?', '', ['Yes', 'No']),
-    q('additional_context', 'long', 'Additional updates.')
-  ] };
-}
+/** A form to start from (today's Update), as GET /api/forms serves it from functions/_shared/community.ts. */
+const fromTemplate = (t: FormTemplate): Draft => ({ title: t.title, slug: t.slug, intro: t.intro, kind: t.kind, status: 'draft', questions: t.questions.map((q) => ({ id: q.id, type: q.type, label: q.label, help: q.help || '', required: q.required === true, options: q.options || [], optionsText: (q.options || []).join('\n'), key: newKey() })) });
 const pageUrl = (f: { slug: string; kind: string }) => `${SITE}/f/${f.slug}`;
 
 export function FormsPage({ openIntake }: { openIntake: () => void }) {
   const [forms, setForms] = useState<FormSummary[] | null>(null);
   const [retention, setRetention] = useState<Retention>(null);
+  const [updateTemplate, setUpdateTemplate] = useState<FormTemplate | null>(null);
   const [loadError, setLoadError] = useState('');
   const [draft, setDraft] = useState<Draft | null>(null);
   const [answersFor, setAnswersFor] = useState<FormSummary | null>(null);
@@ -44,7 +34,7 @@ export function FormsPage({ openIntake }: { openIntake: () => void }) {
     setLoadError('');
     try {
       const result = await listForms();
-      setForms(result.forms); setRetention(result.retention);
+      setForms(result.forms); setRetention(result.retention); setUpdateTemplate(result.update_template || null);
       if (message) setStatus(message);
       return result.forms;
     } catch (error) { setLoadError(error instanceof Error ? error.message : 'Forms could not load.'); return null; }
@@ -98,7 +88,7 @@ export function FormsPage({ openIntake }: { openIntake: () => void }) {
         <p className="muted">Every form asks for name and email and carries a separate, unticked "{NEWSLETTER_LABEL}" box. You cannot remove or pre-tick it.</p>
         <div className="actions">
           <button className="btn primary" type="button" onClick={() => { setErrors([]); setDraft(blank()); }}>New form</button>
-          <button className="btn" type="button" onClick={() => { setErrors([]); setDraft(updateDraft()); }}>Start from today's Update</button>
+          {updateTemplate && <button className="btn" type="button" onClick={() => { setErrors([]); setDraft(fromTemplate(updateTemplate)); }}>Start from today's Update</button>}
         </div>
       </section>
       {forms === null && !loadError && <div className="card" aria-busy="true"><p className="muted">Loading forms from the master network sheet…</p></div>}

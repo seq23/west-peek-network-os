@@ -62,8 +62,28 @@ sheet app".
 - Retention (his answers): answers 24 months after their form closes; asks and offers 12 months after they end;
   "Delete answers" has a 30-day undo; contacts are never deleted by it. It runs whenever either screen opens
   (at most every 6 hours per server) and on "Run the retention check now".
-- TEST entries (`test: true` from a joinwestpeek.com preview) show on the board only when this Network OS is a
-  branch preview; "Clear TEST entries" deletes them.
+- Retention also runs from the doors joinwestpeek.com calls (form page, answer, ask/offer, board), through
+  `retentionQuietly` (same 6-hour throttle per server and sheet; a failure is logged and never fails the door),
+  so deletion happens on its dates with nobody opening Network OS and no scheduler.
+- TEST entries (`test: true` from a joinwestpeek.com preview) show on the board when this Network OS is a branch
+  preview, or when the secret-holding caller asks `GET /api/intake/give-take/board?include_test=1` (only a
+  joinwestpeek.com PREVIEW sends it; the production site never does). "Clear TEST entries" deletes them.
+- The Update template lives once, in `updateTemplate()` (community.ts); `GET /api/forms` serves it as
+  `update_template` and the Forms screen's "Start from today's Update" uses it.
+
+### The fake-entry run Scooter asked for before Give and Take opens (works after this lands)
+This Network OS's branch previews cannot sign in (its preview environment holds no secrets), so the run uses
+**production Network OS** with entries marked TEST:
+1. **join-west-peek-main's part:** its PREVIEW environment points its Network OS calls at production
+   (`WP_NETWORK_OS_PREVIEW_URL` accepting `https://network.joinwestpeek.com`, or the preview reading
+   `WP_NETWORK_OS_INTAKE_URL`), sends `test: true` on every answer, ask and offer, and adds `?include_test=1` to
+   its board read. Its production site never sends either.
+2. On that joinwestpeek.com preview: fill a published form (newsletter box left unticked once, ticked once), send
+   a TEST ask and a TEST offer, each through the 6-digit email code.
+3. In production Network OS (signed in): see each in the Intake Queue and in Forms / Give and Take; approve the
+   TEST ask with the business-only tick; reload the preview's Give and Take board and see the approved words with
+   no name; mark introduced after both yeses; export asks and gives to CSV.
+4. "Clear TEST entries" in Network OS. The production board never showed a TEST ask at any step.
 
 ## How to make a change
 1. Branch `work/<slug>` off `main`.

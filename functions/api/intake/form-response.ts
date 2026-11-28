@@ -9,9 +9,12 @@
  * The answers are checked again against the form as it is NOW (a closed form refuses 410
  * form_closed; an unknown one 404 form_not_found). A retry with the same submission_id returns the
  * row it already made.
+ * Known limit: the duplicate check reads, then appends. Two retries of the SAME submission arriving
+ * in the same instant could both write; lead.js sends each submission once, so this is accepted and
+ * a reviewer sees the twin in the Intake Queue (same submission_id) and dismisses it.
  */
 import { readFormResponse, s, truthy } from '../../_shared/community';
-import { answerLines, append, doorGate, intakeRow, json, prepare, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { answerLines, append, doorGate, intakeRow, json, prepare, retentionQuietly, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
@@ -24,6 +27,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
   if (!submissionId) return json({ ok: false, error_code: 'missing_submission_id' }, { status: 400 });
   try {
     await prepare(env);
+    await retentionQuietly(env);
     const responses = await rows(env, 'form_responses');
     const seen = responses.find((r) => s(r.record.submission_id) === submissionId);
     if (seen) return json({ ok: true, response_id: s(seen.record.response_id), result: 'duplicate_ignored' });

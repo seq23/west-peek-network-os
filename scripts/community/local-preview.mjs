@@ -10,6 +10,7 @@
  * scooter@westpeek.ventures (on the allowlist), the local stand-in for Google sign-in.
  */
 import http from 'node:http';
+import { randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, normalize } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -25,8 +26,9 @@ export async function startLocalPreview({ port = 0 } = {}) {
   const contract = JSON.parse(readFileSync(join(ROOT, '_sheets_schema_contract.json'), 'utf8')).tabs;
   const google = fakeGoogle({ contacts: [contract.contacts.headers], intake_queue: [contract.intake_queue.headers] }, { passThrough: globalThis.fetch.bind(globalThis) });
   globalThis.fetch = google.fetch;
-  const SECRET = 'local-intake-secret-0123456789abcdef';
-  const SESSION = 'local-session-secret-0123456789abcdef';
+  // Made fresh on every start: a local fake, never a real key, and never a literal in the repo.
+  const SECRET = randomBytes(24).toString('hex');
+  const SESSION = randomBytes(24).toString('hex');
   const env = { WP_NETWORK_OS_INTAKE_SECRET: SECRET, APP_SESSION_SECRET: SESSION, ADMIN_EMAIL_ALLOWLIST: 'info@westpeek.ventures,sequoia@westpeek.ventures,scooter@westpeek.ventures', GOOGLE_SHEET_ID: 'local-preview-sheet', GOOGLE_SERVICE_ACCOUNT_EMAIL: 'local@preview.iam.gserviceaccount.com', GOOGLE_PRIVATE_KEY: throwawayKey() };
   const api = makeApp(fns, env);
   const staticNext = (pathname) => async () => {
