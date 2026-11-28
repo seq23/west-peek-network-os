@@ -84,3 +84,71 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | `scripts/check-no-plaintext-secrets.mjs` | no plaintext secrets committed |
 
 Prove a new guard negatively before merging: plant the defect, watch it fail, remove it.
+
+## Porter may run
+
+Derived by Porter from this repo's `package.json` because the RUNBOOK had no such section. Edit it freely — a human's list here wins over the derivation, and a job that needs a data-op the repo lacks writes the script and names it here in the same PR.
+
+- `build` — `tsc -b && vite build`
+- `test:ai-helper-approval-flow` — `node tests/integration/ai-helper-approval-flow.mjs`
+- `test:contact-list` — `node --experimental-strip-types tests/domain/contact-list.mjs`
+- `test:critical-ui-data-flow` — `node tests/integration/critical-ui-data-flow.mjs`
+- `test:display-normalization` — `node --experimental-strip-types tests/integration/display-normalization.mjs`
+- `test:domain` — `node tests/domain/workflows.mjs`
+- `test:e2e` — `playwright test`
+- `test:e2e:container` — `bash scripts/testing/run-container-playwright.sh`
+- `test:e2e:container:xvfb` — `xvfb-run -a bash scripts/testing/run-container-playwright.sh`
+- `test:e2e:coverage-required` — `playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/provider-failure-auth-mobile-edge.spec.ts tests/e2e/public-event-and-pitchlab.spec.ts --trace on --workers=1`
+- `test:e2e:google-private-key-contract` — `playwright test tests/e2e/google-private-key-contract.spec.ts --trace on --workers=1`
+- `test:e2e:live` — `playwright test tests/e2e/network-os.live.spec.ts --trace on --workers=1`
+- `test:e2e:live-gmail` — `playwright test tests/e2e/live-gmail-trigger-ingestion.spec.ts --trace on --workers=1`
+- `test:e2e:live-gmail-forward-only:real` — `LIVE_GMAIL_FORWARD_ONLY_E2E=1 playwright test tests/e2e/live-gmail-forward-only-runtime.spec.ts --trace on --workers=1`
+- `test:e2e:live-gmail:real` — `LIVE_GMAIL_TRIGGER_E2E=1 playwright test tests/e2e/live-gmail-trigger-ingestion.spec.ts --trace on --workers=1`
+- `test:e2e:local-functions-headed` — `PLAYWRIGHT_HEADED=1 playwright test tests/e2e/provider-failure-auth-mobile-edge.spec.ts tests/e2e/public-event-and-pitchlab.spec.ts --headed --trace on --workers=1`
+- `test:e2e:local-headed` — `PLAYWRIGHT_HEADED=1 playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/network-os.spec.ts --headed --trace on --workers=1`
+- `test:e2e:master-gauntlet` — `playwright test tests/e2e/master-gauntlet.spec.ts --trace on --workers=1`
+- `test:e2e:maxdepth` — `playwright test tests/e2e/network-os.spec.ts --trace on --workers=1`
+- `test:e2e:maxdepth-headed` — `PLAYWRIGHT_HEADED=1 playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/network-os.spec.ts tests/e2e/provider-failure-auth-mobile-edge.spec.ts --headed --trace on --workers=1`
+- `test:e2e:public-pitchlab-real` — `playwright test tests/e2e/public-event-and-pitchlab.spec.ts --grep "postdeploy Pitch Lab signed profile and packet" --trace on --workers=1`
+- `test:e2e:tier4-ultimate-live` — `TIER4_ULTIMATE_LIVE_PROOF=1 playwright test tests/e2e/tier4-ultimate-live-proof.spec.ts --trace on --workers=1`
+- `test:environment-doctor` — `node scripts/testing/environment-doctor.mjs`
+- `test:event-database-intake` — `node tests/domain/event-database-intake.mjs`
+- `test:everything` — `npm run validate:predeploy:full`
+- `test:everything:tier1` — `node scripts/run-test-everything-aggregate.mjs --tier=1`
+- `test:everything:tier1:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything:tier1`
+- `test:everything:tier2` — `node scripts/run-test-everything-aggregate.mjs --tier=2`
+- `test:everything:tier2:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything:tier2`
+- `test:everything:tier3` — `node scripts/run-test-everything-aggregate.mjs --tier=3`
+- `test:everything:tier3:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything:tier3`
+- `test:everything:unmatrixed` — `node scripts/run-test-everything-aggregate.mjs --tier=2 --include-unmatrixed`
+- `test:everything:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything`
+- `test:gauntlet:local` — `node --experimental-strip-types tests/integration/local-master-gauntlet.mjs`
+- `test:gmail-forward-only-seed-generator` — `node tests/integration/forward-only-gmail-seed-generator.mjs`
+- `test:hostile-trigger-sheet-regressions` — `node tests/integration/hostile-trigger-sheet-regressions.mjs`
+- `test:latest-record` — `node --experimental-strip-types tests/integration/latest-record.mjs`
+- `test:pitchlab-handoff` — `node tests/domain/pitch-lab-handoff.mjs`
+- `test:pitchlab-profile-lead` — `node tests/domain/pitch-lab-profile-lead.mjs`
+- `test:provider-architecture` — `node --experimental-strip-types tests/integration/provider-architecture.mjs`
+- `test:site-form-intake` — `node tests/domain/site-form-intake.mjs`
+- `test:trigger-sheet-safety` — `node tests/integration/trigger-sheet-safety.mjs`
+- `test:web-contracts:mocked` — `node --experimental-strip-types tests/integration/mock-web-contracts.mjs`
+- `test:with-env` — `node scripts/testing/with-test-env.mjs`
+- `typecheck` — `tsc --noEmit`
+- `validate:9c` — `npm run test:pitchlab-handoff`
+- `validate:all` — `npm run validate:secrets && npm run validate:oauth-connect-contract && npm run validate:provider-error-contract && npm run validate:tier4-cleanup-contract && npm run test:ai-helper-approval-flow && npm run test:critical-ui-data-flow && npm run test:display-normalization && npm run test:latest-record && npm run test:contact-list && npm run validate:trigger-sheet-proof && npm run test:domain && npm run test:pitchlab-handoff && npm run test:pitchlab-profile-lead && npm run test:event-database-intake && npm run build`
+- `validate:auth-state-vault` — `node scripts/validate-auth-state-vault-contract.mjs`
+- `validate:container-snapshot-fallback` — `node scripts/testing/validate-container-snapshot-fallback.mjs`
+- `validate:env` — `node scripts/validate-env.mjs`
+- `validate:everything` — `node scripts/validate-everything.mjs --tier=1`
+- `validate:final-tier` — `node scripts/run-test-everything-aggregate.mjs --tier=3`
+- `validate:final-tier:with-env` — `node scripts/run-with-temp-env.mjs -- npm run validate:final-tier`
+- `validate:oauth-connect-contract` — `node scripts/validate-oauth-connect-contract.mjs`
+- `validate:provider-error-contract` — `node scripts/validate-provider-error-contract.mjs`
+- `validate:provider-lanes` — `node scripts/validate-provider-lanes.mjs`
+- `validate:release` — `npm run validate:all && npm run build`
+- `validate:secret-policy` — `node scripts/testing/validate-secret-policy.mjs`
+- `validate:secrets` — `node scripts/check-no-plaintext-secrets.mjs`
+- `validate:sheets-schema-contract` — `node scripts/sheets/validate-schema-contract.mjs`
+- `validate:tier4-cleanup-contract` — `node scripts/validate-tier4-cleanup-contract.mjs`
+- `validate:trigger-sheet-proof` — `npm run test:trigger-sheet-safety && npm run test:hostile-trigger-sheet-regressions`
+- `validate:triggers` — `node scripts/validate-trigger-product-promises.mjs`
