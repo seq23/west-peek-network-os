@@ -3,7 +3,7 @@
  * The publish-time operations Scooter asked for on 1 Dec 2026, run against a Network OS through its
  * secret-gated doors (functions/api/intake/{member-count,test-entries,retention-proof}.ts):
  *
- *   npm run community:member-count      -- --env production
+ *   npm run community:member-count      -- --env production [--site https://joinwestpeek.com]
  *   npm run community:clear-test-entries -- --env production --targets '<json>' [--include-flagged] [--apply]
  *   npm run community:retention-proof   -- --env production
  *
@@ -16,6 +16,8 @@
  * `DOOR_OPS OK <command>` when the operation did what it says.
  */
 import { randomBytes } from 'node:crypto';
+
+const publicFetch = globalThis.fetch; // kept before --env local swaps in its fake Google fetch
 
 const [command, ...argv] = process.argv.slice(2);
 const COMMANDS = ['member-count', 'clear-test-entries', 'retention-proof'];
@@ -87,7 +89,36 @@ if (!data || !res.ok || data.ok !== true) {
 
 const list = (rows) => rows.map((r) => `${r.tab}:${r.id} (${r.created_at.slice(0, 10)}, ${r.name || '-'}, ${r.email || '-'})${r.why ? ` kept: ${r.why}` : ''}`).join('; ') || 'none';
 if (command === 'member-count') {
-  console.log(`DOOR_OPS OK member-count ${envName}: ${data.count} members in the network list`);
+  const count = data.count;
+  if (!Number.isInteger(count) || count < 1) {
+    console.error(`DOOR_OPS FAIL member-count ${envName}: the door answered ok without a whole number of members (${JSON.stringify(count)})`);
+    process.exit(1);
+  }
+  // --site <https origin>: prove the number reaches the public site's Join button source too
+  // (joinwestpeek.com/api/member-count, the endpoint the homepage button reads). It is cached for
+  // 60s there, so a join in the last minute may differ by a few; anything further off fails.
+  const site = arg('site');
+  if (site) {
+    let siteUrl; try { siteUrl = new URL('/api/member-count', site); } catch { stop('BAD_SITE', '--site is not a URL'); }
+    if (siteUrl.protocol !== 'https:') stop('BAD_SITE', '--site must be https');
+    let shown = null;
+    try {
+      const r = await publicFetch(siteUrl, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
+      const j = await r.json().catch(() => null);
+      shown = r.ok && j && j.ok === true && Number.isInteger(j.count) ? j.count : null;
+      if (shown === null) { console.error(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows no number (HTTP ${r.status}), so its Join button reads "Join West Peek"`); process.exit(1); }
+    } catch (error) {
+      console.error(`DOOR_OPS FAIL member-count ${envName}: could not reach ${siteUrl.origin} (${String(error).slice(0, 160)})`);
+      process.exit(1);
+    }
+    if (Math.abs(shown - count) > 25) {
+      console.error(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows ${shown}, Network OS counts ${count}`);
+      process.exit(1);
+    }
+    console.log(`DOOR_OPS OK member-count ${envName}: ${count} members in the network list; ${siteUrl.origin} Join button source shows ${shown}`);
+  } else {
+    console.log(`DOOR_OPS OK member-count ${envName}: ${count} members in the network list`);
+  }
 } else if (command === 'clear-test-entries') {
   if (data.dry_run) console.log(`DOOR_OPS OK clear-test-entries ${envName} DRY RUN: would clear ${data.clear.length} — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
   else console.log(`DOOR_OPS OK clear-test-entries ${envName}: deleted ${JSON.stringify(data.deleted)}, verified gone on a fresh read — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);

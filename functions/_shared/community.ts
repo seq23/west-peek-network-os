@@ -488,7 +488,7 @@ const SHAPES: Record<keyof TabRows, (r: Row) => Shape> = {
 export type TestMatch = { tab: keyof TabRows; id: string; created_at: string; name: string; email: string };
 export type TestKept = TestMatch & { why: string };
 
-/** Mask an address for a report: j***@aol.com. */
+/** Mask an address for a report: a***@example.com. */
 export function maskEmail(email: string) {
   const [local = '', domain = ''] = lower(email).split('@');
   return domain ? `${local.slice(0, 1)}***@${domain}` : '';

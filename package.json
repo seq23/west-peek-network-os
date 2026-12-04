@@ -154,7 +154,7 @@
     "gmail:forward-only:generate-seeds": "node scripts/testing/generate-forward-only-gmail-seeds.mjs",
     "test:gmail-forward-only-seed-generator": "node tests/integration/forward-only-gmail-seed-generator.mjs",
     "test:site-form-intake": "node tests/domain/site-form-intake.mjs",
-    "test:community": "node tests/domain/community-forms-give-take.mjs",
+    "test:community": "node tests/domain/community-forms-give-take.mjs && node tests/domain/door-ops-site-check.mjs",
     "first-run": "node scripts/community/first-run.mjs",
     "community:local-preview": "node scripts/community/local-preview.mjs",
     "community:member-count": "node scripts/community/door-ops.mjs member-count",

@@ -90,7 +90,8 @@ This Network OS's branch previews cannot sign in (its preview environment holds 
 ### Scooter's 1 Dec 2026 asks on this side
 - **Member count** (`GET /api/intake/member-count`, `memberCount` in community.ts): the network list (`contacts`),
   one per address, without archived/merged rows, proof fixtures or test entries (the word "test" in the name,
-  company or address). Kept 60 s per server. `npm run community:member-count -- --env production` prints it.
+  company or address). Kept 60 s per server. `npm run community:member-count -- --env production` prints it; add
+  `--site https://joinwestpeek.com` and it also fails unless the live Join button source shows that number (LAND's live proof).
 - **Clearing his named test entries at the publish** (`POST /api/intake/test-entries`,
   `matchNamedTestEntries`): a target is an exact address or a name, plus a window of at most 14 days. A row is
   deleted only when it is that person, made in that window, AND marked as a test; a contacts row must also have
@@ -148,7 +149,7 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
 - `build` — `tsc -b && vite build`
 - `first-run` — `node scripts/community/first-run.mjs` (pass `--url <preview>`)
 - `test:community` — `node tests/domain/community-forms-give-take.mjs`
-- `community:member-count` — `node scripts/community/door-ops.mjs member-count` (`--env production|local`; prints the Join button's real number)
+- `community:member-count` — `node scripts/community/door-ops.mjs member-count` (`--env production|local`; prints the Join button's real number; `--site <https origin>` also proves the site shows it)
 - `community:clear-test-entries` — `node scripts/community/door-ops.mjs clear-test-entries` (`--targets '<json>' [--include-flagged] [--apply]`; dry run unless `--apply`)
 - `community:retention-proof` — `node scripts/community/door-ops.mjs retention-proof` (TEST records either side of the 24- and 12-month lines, real rules, all removed after)
 - `community:local-preview` — `node scripts/community/local-preview.mjs` (local app over a fake sheet; never a real one)
