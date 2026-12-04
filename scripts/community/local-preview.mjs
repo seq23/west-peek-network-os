@@ -24,7 +24,9 @@ export async function startLocalPreview({ port = 0 } = {}) {
   if (!existsSync(join(DIST, 'index.html'))) throw new Error('dist/ is missing: run `npm run build` first.');
   const fns = await loadFunctions();
   const contract = JSON.parse(readFileSync(join(ROOT, '_sheets_schema_contract.json'), 'utf8')).tabs;
-  const google = fakeGoogle({ contacts: [contract.contacts.headers], intake_queue: [contract.intake_queue.headers] }, { passThrough: globalThis.fetch.bind(globalThis) });
+  // One sample row so the member-count door has a list to count (a local fake; never a real person).
+  const sampleContact = contract.contacts.headers.map((h) => ({ contact_id: 'contact_local_sample', full_name: 'Sample Member (local fake)', email: 'sample-member@example.com', status: 'active' })[h] ?? '');
+  const google = fakeGoogle({ contacts: [contract.contacts.headers, sampleContact], intake_queue: [contract.intake_queue.headers] }, { passThrough: globalThis.fetch.bind(globalThis) });
   globalThis.fetch = google.fetch;
   // Made fresh on every start: a local fake, never a real key, and never a literal in the repo.
   const SECRET = randomBytes(24).toString('hex');

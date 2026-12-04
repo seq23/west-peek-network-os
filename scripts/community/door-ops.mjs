@@ -1,0 +1,96 @@
+#!/usr/bin/env node
+/**
+ * The publish-time operations Scooter asked for on 1 Dec 2026, run against a Network OS through its
+ * secret-gated doors (functions/api/intake/{member-count,test-entries,retention-proof}.ts):
+ *
+ *   npm run community:member-count      -- --env production
+ *   npm run community:clear-test-entries -- --env production --targets '<json>' [--include-flagged] [--apply]
+ *   npm run community:retention-proof   -- --env production
+ *
+ * --env production -> https://network.joinwestpeek.com ; --url <https origin> for a branch preview;
+ * --env local -> the shipping functions over an in-memory sheet seeded with sample TEST rows (no
+ * Google, no secret), so the script itself is proven without touching a real sheet.
+ * The secret is WP_NETWORK_OS_INTAKE_SECRET from the environment (the job runner injects it); it is
+ * never printed. Clearing is a dry run unless --apply is given. Exits non-zero on any failure
+ * (NAMED_STOP=... on a missing secret or a bad argument) and prints one line starting
+ * `DOOR_OPS OK <command>` when the operation did what it says.
+ */
+import { randomBytes } from 'node:crypto';
+
+const [command, ...argv] = process.argv.slice(2);
+const COMMANDS = ['member-count', 'clear-test-entries', 'retention-proof'];
+const arg = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
+const flag = (name) => argv.includes(`--${name}`);
+const stop = (code, why) => { console.error(`NAMED_STOP=${code} ${why}`); process.exit(2); };
+
+if (!COMMANDS.includes(command)) stop('BAD_COMMAND', `use one of: ${COMMANDS.join(', ')}`);
+const envName = arg('env') || (arg('url') ? 'preview' : '');
+if (!['production', 'preview', 'local'].includes(envName)) stop('BAD_ENV', 'pass --env production, --env local, or --url <branch preview origin>');
+
+function originFor() {
+  if (envName === 'production') return 'https://network.joinwestpeek.com';
+  let u; try { u = new URL(arg('url') || ''); } catch { stop('BAD_URL', '--url is not a URL'); }
+  const host = u.hostname.toLowerCase();
+  const suffix = '.west-peek-network-os.pages.dev';
+  if (u.protocol !== 'https:' || !host.endsWith(suffix) || host.slice(0, -suffix.length).includes('.')) stop('BAD_URL', '--url must be a https Network OS branch preview');
+  return u.origin;
+}
+
+let targets = [];
+if (command === 'clear-test-entries') {
+  try { targets = JSON.parse(arg('targets') || ''); } catch { stop('BAD_TARGETS', "--targets must be JSON: [{\"email\"|\"name\", \"from\", \"to\"}]"); }
+}
+const body = command === 'clear-test-entries'
+  ? { targets, include_flagged_test: flag('include-flagged'), ...(flag('apply') ? { apply: true, confirm: 'DELETE TEST ENTRIES' } : {}) }
+  : undefined;
+const method = command === 'member-count' ? 'GET' : 'POST';
+const path = { 'member-count': '/api/intake/member-count', 'clear-test-entries': '/api/intake/test-entries', 'retention-proof': '/api/intake/retention-proof' }[command];
+
+async function localApp() {
+  const { fakeGoogle, loadFunctions, makeApp, throwawayKey } = await import('../../tests/integration/community-harness.mjs');
+  const contract = (await import('../../_sheets_schema_contract.json', { with: { type: 'json' } })).default.tabs;
+  const H = contract.contacts.headers;
+  const row = (o) => H.map((h) => o[h] ?? '');
+  const sat = '2026-11-28T18:00:00.000Z';
+  const google = fakeGoogle({ contacts: [H,
+    row({ contact_id: 'c1', full_name: 'Sample Member', email: 'member@example.com', created_at: '2026-01-01T00:00:00.000Z' }),
+    row({ contact_id: 'c2', full_name: 'Sample Person', email: 'sample.test@example.com', company: 'Test Company', created_at: sat, created_by: 'site_form:joinwestpeek.com:community_join_home' })
+  ], intake_queue: [contract.intake_queue.headers] });
+  globalThis.fetch = google.fetch;
+  const secret = randomBytes(24).toString('hex');
+  const env = { WP_NETWORK_OS_INTAKE_SECRET: secret, APP_SESSION_SECRET: randomBytes(24).toString('hex'), ADMIN_EMAIL_ALLOWLIST: 'scooter@westpeek.ventures', GOOGLE_SHEET_ID: 'sheet_local_door_ops', GOOGLE_SERVICE_ACCOUNT_EMAIL: 'sa@local.iam.gserviceaccount.com', GOOGLE_PRIVATE_KEY: throwawayKey() };
+  const app = makeApp(await loadFunctions(), env);
+  return { secret, send: (req) => app(req) };
+}
+
+let secret = process.env.WP_NETWORK_OS_INTAKE_SECRET || '';
+let send = (req) => fetch(req);
+let origin = 'https://network.joinwestpeek.com';
+if (envName === 'local') ({ secret, send } = await localApp());
+else origin = originFor();
+if (secret.trim().length < 16) stop('WP_NETWORK_OS_INTAKE_SECRET_MISSING', 'the door secret is not in this environment; the job runner injects it from the vault');
+
+const headers = { accept: 'application/json', 'x-wp-network-os-intake-secret': secret.trim() };
+if (body) headers['content-type'] = 'application/json';
+let res;
+try {
+  res = await send(new Request(origin + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60_000) }));
+} catch (error) {
+  console.error(`DOOR_OPS FAIL ${command} ${envName}: could not reach ${origin} (${String(error).slice(0, 160)})`);
+  process.exit(1);
+}
+const data = await res.json().catch(() => null);
+if (!data || !res.ok || data.ok !== true) {
+  console.error(`DOOR_OPS FAIL ${command} ${envName}: HTTP ${res.status} ${JSON.stringify(data).slice(0, 600)}`);
+  process.exit(1);
+}
+
+const list = (rows) => rows.map((r) => `${r.tab}:${r.id} (${r.created_at.slice(0, 10)}, ${r.name || '-'}, ${r.email || '-'})${r.why ? ` kept: ${r.why}` : ''}`).join('; ') || 'none';
+if (command === 'member-count') {
+  console.log(`DOOR_OPS OK member-count ${envName}: ${data.count} members in the network list`);
+} else if (command === 'clear-test-entries') {
+  if (data.dry_run) console.log(`DOOR_OPS OK clear-test-entries ${envName} DRY RUN: would clear ${data.clear.length} — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
+  else console.log(`DOOR_OPS OK clear-test-entries ${envName}: deleted ${JSON.stringify(data.deleted)}, verified gone on a fresh read — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
+} else {
+  console.log(`DOOR_OPS OK retention-proof ${envName}: ${data.checks.map((c) => `${c.pass ? 'PASS' : 'FAIL'} ${c.check}`).join('; ')}`);
+}

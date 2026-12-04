@@ -394,3 +394,161 @@ export function isPreviewHost(hostname: string) {
   const suffix = '.west-peek-network-os.pages.dev';
   return host.endsWith(suffix) && !host.slice(0, -suffix.length).includes('.');
 }
+
+// ------------------------------------------------------------ the member count (Scooter, 1 Dec 2026)
+
+/** A whole word "test" in a name, company, address or answer: "Test Company", "TEST", "test@…". */
+const TEST_WORD = /(^|[^a-z0-9])test([^a-z0-9]|$)/i;
+export function hasTestMarker(...values: unknown[]) {
+  return values.some((value) => TEST_WORD.test(s(value)));
+}
+
+/** Contact states that are not in the community any more. */
+export const INACTIVE_CONTACT_STATUSES = ['archived', 'merged', 'deleted', 'removed', 'inactive'];
+
+/**
+ * One person in the network list the Join button counts: a real row (an id, and a name or an
+ * address), not archived or merged, not a proof fixture, and not a test entry ("Test Company",
+ * "TEST" in the name, a test@ address).
+ */
+export function isCountedMember(row: Row) {
+  if (!s(row.contact_id)) return false;
+  if (!s(row.email) && !s(row.full_name)) return false;
+  if (INACTIVE_CONTACT_STATUSES.includes(lower(row.status))) return false;
+  if (truthy(row.proof_fixture)) return false;
+  if (hasTestMarker(row.full_name, row.company, row.email)) return false;
+  return true;
+}
+
+/**
+ * "Join the other X community members ... Use the real number." The people in the network list:
+ * one per email address (two rows for one address are one person), plus each counted row that has
+ * no address. Never a name or an address leaves this function, only the number.
+ */
+export function memberCount(contacts: Row[]) {
+  const emails = new Set<string>();
+  let withoutEmail = 0;
+  for (const row of contacts) {
+    if (!isCountedMember(row)) continue;
+    const email = lower(row.email);
+    if (email) emails.add(email); else withoutEmail += 1;
+  }
+  return emails.size + withoutEmail;
+}
+
+// ------------------------------------------------- clearing named test entries (Scooter, 1 Dec 2026)
+
+/**
+ * "With the publish, clear every test entry: the TEST sign-up under my name from Saturday, and
+ * Sunday's 'Test Company' entries (<address>). They should not be in the network list, Network OS or
+ * any form answers."
+ *
+ * A target names WHO (an exact address, or a name the row's name contains) and WHEN (a window of at
+ * most 14 days on the row's created_at). A row is cleared only when all three hold: it is that person,
+ * it was made in that window, and it carries a test marker (the word "test" in its name, company,
+ * address or words, or the TEST flag). A network-list row must also have been MADE by a website
+ * form. Everything that is that person in that window but fails a rule is KEPT and reported, so a
+ * real contact a test sign-up merely updated is never deleted.
+ */
+export type TestTarget = { email: string; name: string; from: string; to: string };
+const MAX_TARGETS = 10;
+const MAX_WINDOW_MS = 14 * 86400_000;
+
+export function parseTestTargets(raw: unknown): { targets: TestTarget[]; errors: string[] } {
+  const errors: string[] = [];
+  const list = Array.isArray(raw) ? raw as Row[] : [];
+  if (!list.length) errors.push('Name at least one target: { email or name, from, to }.');
+  if (list.length > MAX_TARGETS) errors.push(`At most ${MAX_TARGETS} targets at a time.`);
+  const targets: TestTarget[] = [];
+  list.slice(0, MAX_TARGETS).forEach((t, i) => {
+    const n = i + 1;
+    const email = lower(t?.email);
+    const name = lower(t?.name);
+    if (!email && !name) errors.push(`Target ${n} needs an email or a name.`);
+    if (email && !isEmail(email)) errors.push(`Target ${n} has an email that is not an address.`);
+    if (!email && name && name.length < 3) errors.push(`Target ${n}'s name must be at least 3 letters.`);
+    const from = Date.parse(s(t?.from));
+    const to = Date.parse(s(t?.to));
+    if (!Number.isFinite(from) || !Number.isFinite(to) || to <= from) errors.push(`Target ${n} needs a from and a to date, the to after the from.`);
+    else if (to - from > MAX_WINDOW_MS) errors.push(`Target ${n}'s window is longer than 14 days; name the days the test happened.`);
+    if (!errors.length) targets.push({ email, name, from: new Date(from).toISOString(), to: new Date(to).toISOString() });
+  });
+  return { targets: errors.length ? [] : targets, errors };
+}
+
+type TabRows = { contacts: Row[]; intake_queue: Row[]; form_responses: Row[]; give_take: Row[] };
+type Shape = { id: string; emails: string[]; name: string; markers: unknown[]; flagged: boolean; madeBySiteForm: boolean };
+const SHAPES: Record<keyof TabRows, (r: Row) => Shape> = {
+  contacts: (r) => ({ id: s(r.contact_id), emails: [lower(r.email)], name: lower(r.full_name), markers: [r.full_name, r.company, r.email, r.context_summary], flagged: false, madeBySiteForm: lower(r.created_by).startsWith('site_form:') }),
+  intake_queue: (r) => ({ id: s(r.intake_id), emails: [lower(r.parsed_email), lower(r.source_user_email), lower(r.email_from)], name: lower(r.parsed_name), markers: [r.parsed_name, r.parsed_company, r.parsed_email, r.raw_text], flagged: false, madeBySiteForm: true }),
+  form_responses: (r) => ({ id: s(r.response_id), emails: [lower(r.email)], name: lower(r.name), markers: [r.name, r.email, r.answers_json], flagged: truthy(r.test), madeBySiteForm: true }),
+  give_take: (r) => ({ id: s(r.gt_id), emails: [lower(r.email)], name: lower(r.name), markers: [r.name, r.email, r.words], flagged: truthy(r.test), madeBySiteForm: true })
+};
+
+export type TestMatch = { tab: keyof TabRows; id: string; created_at: string; name: string; email: string };
+export type TestKept = TestMatch & { why: string };
+
+/** Mask an address for a report: j***@aol.com. */
+export function maskEmail(email: string) {
+  const [local = '', domain = ''] = lower(email).split('@');
+  return domain ? `${local.slice(0, 1)}***@${domain}` : '';
+}
+
+export function matchNamedTestEntries(tabs: TabRows, targets: TestTarget[], options: { includeFlagged?: boolean } = {}) {
+  const clear: TestMatch[] = [];
+  const kept: TestKept[] = [];
+  for (const tab of Object.keys(SHAPES) as Array<keyof TabRows>) {
+    for (const row of tabs[tab] || []) {
+      const shape = SHAPES[tab](row);
+      if (!shape.id) continue;
+      const report = { tab, id: shape.id, created_at: s(row.created_at), name: s(row.full_name || row.name || row.parsed_name).slice(0, 60), email: maskEmail(shape.emails.find(Boolean) || '') };
+      if (options.includeFlagged && shape.flagged && (tab === 'form_responses' || tab === 'give_take')) { clear.push(report); continue; }
+      const created = Date.parse(s(row.created_at));
+      const updated = Date.parse(s(row.updated_at));
+      const isPerson = (t: TestTarget) => (t.email && shape.emails.includes(t.email)) || (!t.email && t.name && shape.name.includes(t.name));
+      const inWindow = (t: TestTarget, at: number) => Number.isFinite(at) && at >= Date.parse(t.from) && at < Date.parse(t.to);
+      const people = targets.filter(isPerson);
+      if (!people.length) continue;
+      const made = people.find((t) => inWindow(t, created));
+      if (!made) {
+        if (people.some((t) => inWindow(t, updated))) kept.push({ ...report, why: 'made before the test days; a test may have updated it, so it is a real record and is kept' });
+        continue;
+      }
+      if (!(shape.flagged || hasTestMarker(...shape.markers))) { kept.push({ ...report, why: 'that person on the test days, but nothing marks it as a test, so it is kept' }); continue; }
+      if (!shape.madeBySiteForm) { kept.push({ ...report, why: 'a network-list row not made by a website form, so it is kept' }); continue; }
+      clear.push(report);
+    }
+  }
+  return { clear, kept };
+}
+
+// ------------------------------------------- proving the 24- and 12-month deletions on the live sheet
+
+/**
+ * Scooter, 1 Dec 2026: run "the 24-month and 12-month deletions" in the end-to-end test on the live
+ * systems. Nobody can wait 24 months, so the proof writes TEST records dated just past each line and
+ * just short of it, runs the real retention rules on the real sheet, and checks what went and what
+ * stayed. Every record is marked TEST and a proof fixture, and all of them are removed after.
+ */
+export function retentionProofRecords(nowIso: string, runId: string) {
+  const now = Date.parse(nowIso);
+  const day = 86400_000;
+  const back = (months: number, extraDays: number) => new Date(Date.parse(addMonths(new Date(now).toISOString(), -months)) - extraDays * day).toISOString();
+  const proof = { proof_run_id: runId, proof_test_id: runId, proof_fixture: 'true', proof_status: 'active', proof_created_at: nowIso };
+  const id = (p: string) => `${p}_${runId.replace(/[^a-z0-9]/gi, '').slice(-16)}`;
+  const form = (key: string, closedAt: string) => ({ form_id: id(`form_${key}`), created_at: closedAt, updated_at: nowIso, slug: `retention-proof-${key}-${runId.replace(/[^a-z0-9]/gi, '').slice(-8).toLowerCase()}`, title: 'TEST retention proof', intro: '', kind: 'standard', status: 'closed', questions_json: '[]', published_at: closedAt, closed_at: closedAt, created_by: 'retention-proof', updated_by: 'retention-proof', ...proof });
+  const response = (key: string, formId: string) => ({ response_id: id(`resp_${key}`), created_at: nowIso, updated_at: nowIso, form_id: formId, form_slug: '', form_title: 'TEST retention proof', name: 'TEST retention proof', email: 'retention-proof@example.com', answers_json: '[]', newsletter: 'no', test: 'true', ...proof });
+  const ask = (key: string, endedAt: string) => ({ gt_id: id(`gt_${key}`), created_at: endedAt, updated_at: nowIso, kind: 'ask', public_id: id(`pub_${key}`), status: 'declined', name: 'TEST retention proof', email: 'retention-proof@example.com', words: 'TEST retention proof', ended_at: endedAt, test: 'true', ...proof });
+  const formDue = form('24m', back(24, 1));
+  const formKept = form('23m', back(23, 0));
+  const askDue = ask('12m', back(12, 1));
+  const askKept = ask('11m', back(11, 0));
+  const offerDue = { ...ask('12m_offer', back(12, 1)), kind: 'offer', public_id: '', ask_public_id: askDue.public_id, ended_at: '' };
+  return {
+    forms: [formDue, formKept],
+    responses: [response('24m', formDue.form_id), response('23m', formKept.form_id)],
+    giveTake: [askDue, offerDue, askKept],
+    expectGone: { form_responses: [id('resp_24m')], give_take: [askDue.gt_id, offerDue.gt_id] },
+    expectKept: { form_responses: [id('resp_23m')], give_take: [askKept.gt_id] }
+  };
+}

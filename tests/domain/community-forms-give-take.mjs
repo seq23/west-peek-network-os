@@ -358,6 +358,93 @@ let ask;
   eq(JSON.stringify(tab('contacts')), contactsBefore, 'and contacts were not touched');
 }
 
+// ---------------------------------------------------------------- 6b. Scooter's 1 Dec asks: the member count, clearing named test entries, the retention proof
+{
+  world = freshWorld();
+  const C = HEAD.contacts;
+  const contact = (o) => C.map((h) => o[h] ?? '');
+  const sat = '2026-11-28T18:00:00.000Z';
+  const sun = '2026-11-29T19:00:00.000Z';
+  world.google.state.tabs.contacts.push(
+    contact({ contact_id: 'c_scooter_real', full_name: 'Scooter Taylor', email: 'scooter@westpeek.ventures', created_at: '2025-01-01T00:00:00.000Z', updated_at: sat, created_by: 'gmail_trigger', context_summary: 'Website form: test' }),
+    contact({ contact_id: 'c_scooter_test', full_name: 'Scooter Taylor', email: 'scooter.test@example.com', company: 'TEST', created_at: sat, created_by: 'site_form:joinwestpeek.com:community_join_home' }),
+    contact({ contact_id: 'c_scooter_manual', full_name: 'Scooter Test Manual', email: 'scooter.manual@example.com', created_at: sat, created_by: 'operator:sequoia@westpeek.ventures' }),
+    contact({ contact_id: 'c_jade_1', full_name: 'Jade W', email: 'jade.fixture@example.com', company: 'Test Company', created_at: sun, created_by: 'site_form:joinwestpeek.com:community_join_home' }),
+    contact({ contact_id: 'c_jade_2', full_name: 'Jade W', email: 'Jade.Fixture@example.com', company: 'Test Company', created_at: sun, created_by: 'site_form:joinwestpeek.com:give_and_take' }),
+    contact({ contact_id: 'c_jade_untagged', full_name: 'Jade W', email: 'jade.fixture@example.com', company: 'Real Co', created_at: sun, created_by: 'site_form:joinwestpeek.com:community_join_home' }),
+    contact({ contact_id: 'c_other', full_name: 'Other Member', email: 'Other@Example.com', created_at: '2026-01-01T00:00:00.000Z' }),
+    contact({ contact_id: 'c_other_dupe', full_name: 'Other Member', email: 'other@example.com', created_at: '2026-02-01T00:00:00.000Z' }),
+    contact({ contact_id: 'c_archived', full_name: 'Gone', email: 'gone@example.com', status: 'archived' }),
+    contact({ contact_id: 'c_proof', full_name: 'Proof', email: 'proof@example.com', proof_fixture: 'true' }),
+    contact({ contact_id: 'c_noemail', full_name: 'Phone Only' })
+  );
+  // Counted: Existing Person, Scooter (real), Jade untagged, Other (once for two rows), Phone Only = 5.
+  const count = await call('GET', '/api/intake/member-count');
+  eq([count.status, count.data.count], [200, 5], 'the member count is the real network list: one per address, no test, archived or proof rows');
+  ok(!/@|Scooter|Jade/.test(count.text), 'the count door returns a number only, never a name or an address');
+  eq((await call('GET', '/api/intake/member-count', undefined, { secret: false })).status, 401, 'the count door needs the shared secret');
+  world.google.state.tabs.contacts.push(contact({ contact_id: 'c_new', full_name: 'New Joiner', email: 'new@example.com' }));
+  world.env.GOOGLE_SHEET_ID = `${world.env.GOOGLE_SHEET_ID}_b`; world.app = makeApp(fns, world.env);
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'a new member raises the count');
+  const emptyList = await makeApp(fns, { ...world.env, GOOGLE_SHEET_ID: 'sheet_empty_list' });
+  const savedContacts = world.google.state.tabs.contacts.splice(1);
+  const empty = await emptyList(new Request('https://network.joinwestpeek.com/api/intake/member-count', { headers: { 'x-wp-network-os-intake-secret': SECRET } }));
+  ok(empty.status === 503 && (await empty.json()).count === undefined, 'an empty network list gives no number (never "Join the other 0")');
+  world.google.state.tabs.contacts.push(...savedContacts);
+  world.google.state.fail = 503;
+  world.env.GOOGLE_SHEET_ID = `${world.env.GOOGLE_SHEET_ID}_c`; world.app = makeApp(fns, world.env);
+  const countDown = await call('GET', '/api/intake/member-count');
+  ok(countDown.status === 503 && countDown.data.ok === false && countDown.data.count === undefined, 'Sheets down: no number, so the button keeps its plain label');
+  world.google.state.fail = 0;
+
+  // A TEST answer from the end-to-end run, and a real answer from Jade's address on a later day.
+  await op('POST', '/api/forms', { title: 'Clear test', slug: 'clear-test', questions: [{ type: 'short', label: 'Note' }] });
+  const cf = rowsOf('forms').find((f) => f.slug === 'clear-test');
+  await op('POST', '/api/forms/status', { form_id: cf.form_id, action: 'publish' });
+  await call('POST', '/api/intake/form-response', { submission_id: 'e2e_test_1', form_slug: 'clear-test', name: 'TEST Person', email: 'e2e@example.com', answers: [{ id: 'note', label: 'Note', value: 'hi' }], test: true });
+  await call('POST', '/api/intake/form-response', { submission_id: 'jade_real', form_slug: 'clear-test', name: 'Jade W', email: 'jade.fixture@example.com', answers: [{ id: 'note', label: 'Note', value: 'real words' }] });
+  const targets = [
+    { name: 'scooter', from: '2026-11-28T06:00:00.000Z', to: '2026-11-29T06:00:00.000Z' },
+    { email: 'jade.fixture@example.com', from: '2026-11-29T06:00:00.000Z', to: '2026-11-30T06:00:00.000Z' }
+  ];
+  const before = JSON.stringify(world.google.state.tabs);
+  const dry = await call('POST', '/api/intake/test-entries', { targets, include_flagged_test: true });
+  eq(dry.status, 200, 'the clear door answers a dry run');
+  eq(JSON.stringify(world.google.state.tabs), before, 'a dry run changes nothing');
+  eq(dry.data.clear.filter((m) => m.tab === 'contacts').map((m) => m.id).sort(), ['c_jade_1', 'c_jade_2', 'c_scooter_test'], 'it picks his TEST sign-up and both Test Company rows, by address in any case');
+  ok(dry.data.clear.some((m) => m.tab === 'form_responses') && dry.data.clear.filter((m) => m.tab === 'form_responses').length === 1, 'and the flagged TEST answer, not Jade\'s later real answer');
+  const keptIds = dry.data.kept.map((k) => k.id);
+  ok(keptIds.includes('c_scooter_real'), "Scooter's real contact, which a test only updated, is kept and reported");
+  ok(keptIds.includes('c_scooter_manual'), 'a network-list row an operator made by hand is kept, even with "test" in it');
+  ok(keptIds.includes('c_jade_untagged'), 'a row from that address on that day with nothing marking it a test is kept and reported');
+  ok(!/jade\.fixture@/.test(dry.text) && /j\*\*\*@example\.com/.test(dry.text), 'the report masks addresses');
+  eq((await call('POST', '/api/intake/test-entries', { targets, apply: true })).data.error_code, 'confirm_required', 'deleting needs the confirm words');
+  eq((await call('POST', '/api/intake/test-entries', { targets: [{ name: 'scooter', from: '2026-11-01T00:00:00Z', to: '2026-11-30T00:00:00Z' }] })).status, 400, 'a window over 14 days is refused');
+  eq((await call('POST', '/api/intake/test-entries', { targets: [{ name: 'al', from: sat, to: sun }] })).status, 400, 'a name under 3 letters is refused');
+  eq((await call('POST', '/api/intake/test-entries', { targets }, { secret: false })).status, 401, 'the clear door needs the shared secret');
+  const done = await call('POST', '/api/intake/test-entries', { targets, include_flagged_test: true, apply: true, confirm: 'DELETE TEST ENTRIES' });
+  ok(done.status === 200 && done.data.verified_gone === true, 'after deleting, a fresh read finds none of them');
+  const left = rowsOf('contacts').map((r) => r.contact_id);
+  ok(!left.includes('c_scooter_test') && !left.includes('c_jade_1') && !left.includes('c_jade_2'), 'his TEST sign-up and the Test Company rows are out of the network list');
+  ok(['c_scooter_real', 'c_jade_untagged', 'c_other', 'contact_1'].every((id) => left.includes(id)), 'every real contact is still there');
+  ok(!rowsOf('form_responses').some((r) => r.email === 'e2e@example.com') && !rowsOf('intake_queue').some((r) => r.parsed_email === 'e2e@example.com'), 'the TEST answer and its review item are gone');
+  ok(rowsOf('form_responses').some((r) => r.submission_id === 'jade_real') && rowsOf('intake_queue').some((r) => /real words/.test(r.raw_text)), "Jade's later real answer and its review item stay");
+
+  // The retention proof on the sheet: TEST records either side of each line.
+  const realResponses = rowsOf('form_responses').length;
+  const proof = await call('POST', '/api/intake/retention-proof');
+  eq(proof.status, 200, 'the retention proof passes on the sheet');
+  eq(proof.data.checks.map((c) => c.pass), [true, true, true, true, true], 'past 24 months deleted, 23 kept; past 12 months deleted with its offer, 11 kept; nothing left behind');
+  eq(rowsOf('form_responses').length, realResponses, 'real answers are untouched by the proof');
+  ok(!rowsOf('forms').some((f) => /retention-proof/.test(f.slug)) && !rowsOf('give_take').some((g) => /retention proof/i.test(g.name)), 'no proof record is left in Forms or Give and Take');
+  eq((await call('POST', '/api/intake/retention-proof', undefined, { secret: false })).status, 401, 'the proof door needs the shared secret');
+  const plan = community.retentionProofRecords('2027-03-31T12:00:00.000Z', 'wpno-retention-1');
+  const nowMs = Date.parse('2027-03-31T12:00:00.000Z');
+  ok(Date.parse(community.responseDeleteAt(plan.responses[0], plan.forms[0])) <= nowMs, 'on the 31st, the 24-month record is past its date');
+  ok(Date.parse(community.responseDeleteAt(plan.responses[1], plan.forms[1])) > nowMs, 'and the 23-month one is not');
+  ok(Date.parse(community.giveTakeDeleteAt(plan.giveTake[0])) <= nowMs && Date.parse(community.giveTakeDeleteAt(plan.giveTake[2])) > nowMs, 'the 12- and 11-month asks fall either side of the line');
+}
+
 // ---------------------------------------------------------------- 7. outages and broken data
 {
   world.google.state.fail = 503;

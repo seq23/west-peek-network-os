@@ -39,8 +39,12 @@ if (deployed) {
     const r = await get(`${deployed}${path}`);
     step(r.status === 401, `deployed: ${path} refuses without a sign-in (${r.status})`);
   }
-  for (const path of ['/api/intake/forms/current-update', '/api/intake/give-take/board']) {
+  for (const path of ['/api/intake/forms/current-update', '/api/intake/give-take/board', '/api/intake/member-count']) {
     const r = await get(`${deployed}${path}`);
+    step([401, 503].includes(r.status), `deployed: ${path} refuses without the shared secret (${r.status})`);
+  }
+  for (const path of ['/api/intake/test-entries', '/api/intake/retention-proof']) {
+    const r = await get(`${deployed}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' });
     step([401, 503].includes(r.status), `deployed: ${path} refuses without the shared secret (${r.status})`);
   }
 } else {
@@ -110,6 +114,11 @@ try {
   step(await page.getByRole('heading', { name: /TEST: looking for a warm intro/ }).isVisible(), 'Give and Take: after a reload the ask is still Approved');
   const board = await (await get(`${preview.url}/api/intake/give-take/board`, { headers: { 'x-wp-network-os-intake-secret': preview.secret } })).text();
   step(board.includes('warm intro') && !board.includes('TEST Asker') && !board.includes('test-asker@'), 'Give and Take: the board door carries the words and no name (TEST shown because this is a preview)');
+  // Scooter, 1 Dec 2026: the Join button's real number. The built app's sheet is the local fake, so
+  // this proves the door counts the list and answers a number only.
+  const countRes = await get(`${preview.url}/api/intake/member-count`, { headers: { 'x-wp-network-os-intake-secret': preview.secret } });
+  const countBody = await countRes.json().catch(() => ({}));
+  step(countRes.status === 200 && Number.isInteger(countBody.count) && countBody.count >= 1 && Object.keys(countBody).sort().join() === 'count,ok', `member count door: a number only (${countBody.count})`);
   step(errors.length === 0, `no page errors (${errors.join(' | ') || 'none'})`);
 } finally {
   await browser.close();

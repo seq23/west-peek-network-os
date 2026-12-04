@@ -24,6 +24,8 @@ sheet app".
 |---|---|
 | `functions/api/intake/site-form.ts` | join-west-peek-main's lead handler — every West Peek website form lands on the `contacts` tab |
 | `functions/api/intake/forms/[slug].ts`, `functions/api/intake/form-response.ts`, `functions/api/intake/give-take/index.ts`, `functions/api/intake/give-take/board.ts` | join-west-peek-main (`functions/_lib/network-os.mjs`): joinwestpeek.com/f/<form>, /update and Give and Take. Same shared secret as site-form |
+| `functions/api/intake/member-count.ts` | join-west-peek-main (`fetchMemberCount`): the live number on the joinwestpeek.com Join button. A number only |
+| `functions/api/intake/test-entries.ts`, `functions/api/intake/retention-proof.ts` | only `scripts/community/door-ops.mjs` (the publish-time operations below), never a site |
 | `functions/api/intake/pitch-lab.ts`, `functions/api/intake/pitch-lab-profile.ts` | west-peek-pitch-lab (see `docs/PITCH_LAB_HANDOFF_CONTRACT.md`) |
 | `functions/api/sheets/snapshot.ts`, `functions/api/intake/create.ts` | West Peek OS's Network OS client |
 
@@ -85,6 +87,22 @@ This Network OS's branch previews cannot sign in (its preview environment holds 
    no name; mark introduced after both yeses; export asks and gives to CSV.
 4. "Clear TEST entries" in Network OS. The production board never showed a TEST ask at any step.
 
+### Scooter's 1 Dec 2026 asks on this side
+- **Member count** (`GET /api/intake/member-count`, `memberCount` in community.ts): the network list (`contacts`),
+  one per address, without archived/merged rows, proof fixtures or test entries (the word "test" in the name,
+  company or address). Kept 60 s per server. `npm run community:member-count -- --env production` prints it.
+- **Clearing his named test entries at the publish** (`POST /api/intake/test-entries`,
+  `matchNamedTestEntries`): a target is an exact address or a name, plus a window of at most 14 days. A row is
+  deleted only when it is that person, made in that window, AND marked as a test; a contacts row must also have
+  been made by a website form. Everything else that person has in that window is KEPT and reported (a real
+  contact a test only updated stays). Dry run by default; `--apply` deletes, then a fresh read proves them gone.
+  This is the only path that deletes `contacts` rows outside proof fixtures, and only on the partner's request.
+  `npm run community:clear-test-entries -- --env production --targets '<json>' --include-flagged [--apply]`.
+- **Retention proof on the live sheet** (`POST /api/intake/retention-proof`): writes TEST records either side
+  of the 24-month and 12-month lines, runs the real retention rules, checks what went and what stayed, then
+  removes every record it wrote. `npm run community:retention-proof -- --env production`.
+- A student's **college** from the homepage sign-up lands in the contact's `context_summary` next to the role.
+
 ## How to make a change
 1. Branch `work/<slug>` off `main`.
 2. Edit under `src/` or `functions/`. A change to an intake route updates its test in `tests/domain/`
@@ -130,6 +148,9 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
 - `build` — `tsc -b && vite build`
 - `first-run` — `node scripts/community/first-run.mjs` (pass `--url <preview>`)
 - `test:community` — `node tests/domain/community-forms-give-take.mjs`
+- `community:member-count` — `node scripts/community/door-ops.mjs member-count` (`--env production|local`; prints the Join button's real number)
+- `community:clear-test-entries` — `node scripts/community/door-ops.mjs clear-test-entries` (`--targets '<json>' [--include-flagged] [--apply]`; dry run unless `--apply`)
+- `community:retention-proof` — `node scripts/community/door-ops.mjs retention-proof` (TEST records either side of the 24- and 12-month lines, real rules, all removed after)
 - `community:local-preview` — `node scripts/community/local-preview.mjs` (local app over a fake sheet; never a real one)
 - `test:ai-helper-approval-flow` — `node tests/integration/ai-helper-approval-flow.mjs`
 - `test:contact-list` — `node --experimental-strip-types tests/domain/contact-list.mjs`

@@ -25,6 +25,11 @@ const PUBLIC_PREFIXES = [
   '/api/intake/forms/',
   '/api/intake/form-response',
   '/api/intake/give-take',
+  // Scooter, 1 Dec 2026: the Join button's live count, and the two publish-time operations (clear his
+  // named test entries; prove the 24- and 12-month deletions). Same secret gate (doorGate), no session.
+  '/api/intake/member-count',
+  '/api/intake/test-entries',
+  '/api/intake/retention-proof',
   '/api/triggers/check',
   '/e/',
   '/assets/'

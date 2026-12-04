@@ -60,18 +60,32 @@ export function answerLines(answers: Answer[]) {
  * bottom-up in one batch per tab, so a delete never shifts the next one. Contacts are never
  * touched: "Keep the person's contact in the network list."
  */
-export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: string[]; gtIds?: string[] }) {
+export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: string[]; gtIds?: string[]; intakeIds?: string[]; contactIds?: string[]; formIds?: string[] }) {
   const responseIds = new Set(pick.responseIds || []);
   const gtIds = new Set(pick.gtIds || []);
+  const contactIds = new Set(pick.contactIds || []);
+  const formIds = new Set(pick.formIds || []);
   const [responses, giveTake, intake] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'intake_queue')]);
   const doomedResponses = responses.filter((r) => responseIds.has(s(r.record.response_id)));
   const doomedGt = giveTake.filter((r) => gtIds.has(s(r.record.gt_id)));
-  const intakeIds = new Set([...doomedResponses, ...doomedGt].map((r) => s(r.record.intake_id)).filter(Boolean));
+  const intakeIds = new Set([...doomedResponses, ...doomedGt].map((r) => s(r.record.intake_id)).filter(Boolean).concat(pick.intakeIds || []));
   const doomedIntake = intake.filter((r) => intakeIds.has(s(r.record.intake_id)));
   if (doomedResponses.length) await deletePhysicalRows(env, 'form_responses', doomedResponses.map((r) => r.rowNumber));
   if (doomedGt.length) await deletePhysicalRows(env, 'give_take', doomedGt.map((r) => r.rowNumber));
   if (doomedIntake.length) await deletePhysicalRows(env, 'intake_queue', doomedIntake.map((r) => r.rowNumber));
-  return { form_responses: doomedResponses.length, give_take: doomedGt.length, intake_queue: doomedIntake.length };
+  const out: Record<string, number> = { form_responses: doomedResponses.length, give_take: doomedGt.length, intake_queue: doomedIntake.length };
+  // Only the named-test-entry clear (contacts) and the retention proof (its own TEST forms) pass these.
+  if (contactIds.size) {
+    const doomed = (await rows(env, 'contacts')).filter((r) => contactIds.has(s(r.record.contact_id)));
+    if (doomed.length) await deletePhysicalRows(env, 'contacts', doomed.map((r) => r.rowNumber));
+    out.contacts = doomed.length;
+  }
+  if (formIds.size) {
+    const doomed = (await rows(env, 'forms')).filter((r) => formIds.has(s(r.record.form_id)));
+    if (doomed.length) await deletePhysicalRows(env, 'forms', doomed.map((r) => r.rowNumber));
+    out.forms = doomed.length;
+  }
+  return out;
 }
 
 /** Per sheet, so a preview sheet and the production sheet each keep their own 6-hour clock. */
