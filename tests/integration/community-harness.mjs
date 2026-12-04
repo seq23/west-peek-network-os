@@ -51,6 +51,7 @@ export async function loadFunctions() {
       'GET /api/intake/member-count': (await load('functions/api/intake/member-count.mjs')).onRequestGet,
       'POST /api/intake/test-entries': (await load('functions/api/intake/test-entries.mjs')).onRequestPost,
       'POST /api/intake/retention-proof': (await load('functions/api/intake/retention-proof.mjs')).onRequestPost,
+      'GET /api/intake/fake-entry-check': (await load('functions/api/intake/fake-entry-check.mjs')).onRequestGet,
       'GET /api/forms': (await load('functions/api/forms/index.mjs')).onRequestGet,
       'POST /api/forms': (await load('functions/api/forms/index.mjs')).onRequestPost,
       'POST /api/forms/status': (await load('functions/api/forms/status.mjs')).onRequestPost,
@@ -156,4 +157,58 @@ export function makeApp(fns, env) {
 /** A real signed session cookie for one allow-listed operator. */
 export async function sessionCookie(fns, secret, email) {
   return `wpn_session=${encodeURIComponent(await fns.auth.createSignedValue(secret, { email }))}`;
+}
+
+/**
+ * The fake-entry run from the RUNBOOK, played through the SHIPPING doors and screen APIs (what the
+ * joinwestpeek.com preview and a signed-in reviewer do): publish a form; two TEST answers, the
+ * newsletter box left unticked once and ticked once (the ticked one code-confirmed); two TEST asks and
+ * one TEST offer, each code-confirmed, from a firm inbox; both asks approved with the business-only
+ * tick; one introduced with the offer after both yeses, the other left approved on the board.
+ * `skip` leaves one step out, so a test can prove the check notices. Returns the ids it made.
+ */
+export async function playFakeEntryRun(app, { secret, cookie, origin = 'https://network.joinwestpeek.com', inbox = 'info@westpeek.ventures', skip = '' } = {}) {
+  const send = async (method, path, body, signedIn = false) => {
+    const headers = { accept: 'application/json', 'content-type': 'application/json' };
+    if (signedIn) headers.cookie = cookie; else headers['x-wp-network-os-intake-secret'] = secret;
+    const res = await app(new Request(origin + path, { method, headers, body: body === undefined ? undefined : JSON.stringify(body) }));
+    const data = await res.json().catch(() => null);
+    if (!res.ok) throw new Error(`fake-entry run: ${method} ${path} answered ${res.status} ${JSON.stringify(data)}`);
+    return data;
+  };
+  const code = () => new Date().toISOString();
+  const tag = Math.random().toString(36).slice(2, 8);
+  const slug = `test-run-${tag}`;
+  await send('POST', '/api/forms', { title: 'TEST run form', slug, questions: [{ type: 'short', label: 'What are you working on?', required: true }] }, true);
+  const form = (await send('GET', '/api/forms', undefined, true)).forms.find((f) => f.slug === slug);
+  await send('POST', '/api/forms/status', { form_id: form.form_id, action: 'publish' }, true);
+  const answer = (n, newsletter) => send('POST', '/api/intake/form-response', {
+    submission_id: `fe_${tag}_${n}`, form_slug: slug, host: 'preview.joinwestpeek.com', name: 'TEST Fake Entry', email: inbox,
+    answers: [{ id: form.questions[0].id, value: 'TEST answer' }], newsletter, test: true,
+    ...(newsletter === 'yes' && skip !== 'code' ? { email_confirmed_at: code() } : {})
+  });
+  if (skip !== 'unticked') await answer(1, 'no');
+  if (skip !== 'ticked') await answer(2, 'yes');
+  const ask = (n) => send('POST', '/api/intake/give-take', {
+    submission_id: `fa_${tag}_${n}`, host: 'preview.joinwestpeek.com', kind: 'ask', name: 'TEST Asker', email: inbox,
+    words: `TEST ask ${n}: an intro to someone who runs a logistics business`, help_kind: 'Introduction', newsletter: 'no',
+    email_confirmed_at: skip === 'code' ? '' : code(), test: true
+  });
+  const a1 = await ask(1);
+  const a2 = await ask(2);
+  const list = async () => (await send('GET', '/api/give-take', undefined, true)).asks;
+  for (const id of [a1.id, a2.id]) {
+    const row = (await list()).find((r) => r.public_id === id);
+    if (skip !== 'approve') await send('POST', '/api/give-take/review', { gt_id: row.gt_id, action: 'approve', business_only_confirmed: true }, true);
+  }
+  if (skip === 'approve') return { slug, asks: [a1.id, a2.id] };
+  await send('POST', '/api/intake/give-take', {
+    submission_id: `fo_${tag}`, host: 'preview.joinwestpeek.com', kind: 'offer', ask_id: a1.id, name: 'TEST Giver', email: inbox.replace('@', '+giver@'),
+    words: 'TEST offer: I know one', help_kind: 'Introduction', share_consent_at: code(), newsletter: 'no', email_confirmed_at: skip === 'code' ? '' : code(), test: true
+  });
+  if (skip !== 'introduce') {
+    const row = (await list()).find((r) => r.public_id === a1.id);
+    await send('POST', '/api/give-take/review', { gt_id: row.gt_id, action: 'introduce', offer_id: row.offers[0].gt_id, both_said_yes: true, intro_note: 'TEST intro by hand' }, true);
+  }
+  return { slug, form_id: form.form_id, asks: [a1.id, a2.id] };
 }

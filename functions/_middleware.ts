@@ -30,6 +30,8 @@ const PUBLIC_PREFIXES = [
   '/api/intake/member-count',
   '/api/intake/test-entries',
   '/api/intake/retention-proof',
+  // and the read-only results of the fake-entry run before Give and Take opens (same gate).
+  '/api/intake/fake-entry-check',
   '/api/triggers/check',
   '/e/',
   '/assets/'

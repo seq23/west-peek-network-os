@@ -552,3 +552,79 @@ export function retentionProofRecords(nowIso: string, runId: string) {
     expectKept: { form_responses: [id('resp_23m')], give_take: [askKept.gt_id] }
   };
 }
+
+// ------------------------------------------- checking the fake-entry run Scooter asked for (1 Dec 2026)
+
+/**
+ * Scooter, 1 Dec 2026: "run the full end-to-end test with TEST entries on the live systems (review
+ * queue, saving, the 6-digit code with a real email, export, the consent box, and the 24-month and
+ * 12-month deletions) and send me the results". The deletions are proven by retentionProofRecords;
+ * this reads what the fake-entry run (RUNBOOK) left on the sheet and checks each other part, using the
+ * shipping rules (boardRows, giveTakeCsv, responsesCsv), never a copy of them. Only TEST rows made
+ * since `sinceIso` count, and a proof fixture never does. No TEST rows at all is a failure, never a
+ * pass. A detail line carries counts and ids only, never a name or an address.
+ */
+export const FIRM_INBOX_DOMAINS = ['westpeek.ventures', 'joinwestpeek.com', 'westpeekproductions.com'];
+export type FakeEntryCheck = { check: string; pass: boolean; detail: string };
+
+export function fakeEntryChecks(tabs: { forms: Row[]; form_responses: Row[]; give_take: Row[]; intake_queue: Row[] }, sinceIso: string): FakeEntryCheck[] {
+  const since = Date.parse(sinceIso);
+  const fresh = (r: Row) => truthy(r.test) && !truthy(r.proof_fixture) && Date.parse(s(r.created_at)) >= since;
+  const answers = tabs.form_responses.filter(fresh);
+  const gt = tabs.give_take.filter(fresh);
+  const asks = gt.filter((r) => s(r.kind) === 'ask');
+  const offers = gt.filter((r) => s(r.kind) === 'offer');
+  const queued = new Set(tabs.intake_queue.map((r) => s(r.intake_id)).filter(Boolean));
+  const confirmed = (r: Row) => Number.isFinite(Date.parse(s(r.email_confirmed_at)));
+  const firmInbox = (r: Row) => FIRM_INBOX_DOMAINS.includes(lower(r.email).split('@')[1] || '');
+  const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+  const checks: FakeEntryCheck[] = [];
+  const add = (check: string, pass: boolean, detail: string) => checks.push({ check, pass, detail });
+
+  add('saving: the TEST form answers are saved in Forms', answers.length >= 2,
+    `${count(answers.length, 'TEST answer')} saved since ${sinceIso.slice(0, 10)} (the run sends two: box ticked and box left unticked)`);
+  add('saving: the TEST asks and the TEST offer are saved in Give and Take', asks.length >= 2 && offers.length >= 1,
+    `${count(asks.length, 'TEST ask')} and ${count(offers.length, 'TEST offer')} saved (the run sends two asks and one offer)`);
+  const unqueued = [...answers, ...gt].filter((r) => !queued.has(s(r.intake_id)));
+  add('review queue: every TEST answer, ask and offer is waiting in the Intake Queue', answers.length + gt.length > 0 && unqueued.length === 0,
+    unqueued.length ? `${count(unqueued.length, 'entry', 'entries')} with no Intake Queue item: ${unqueued.map((r) => s(r.response_id || r.gt_id)).join(', ')}` : `${count(answers.length + gt.length, 'entry', 'entries')}, each with its Intake Queue item`);
+  const reviewed = asks.filter((r) => ['approved', 'introduced'].includes(s(r.status)) && truthy(r.business_only_confirmed) && s(r.reviewed_by));
+  add('review queue: a person approved the TEST asks with the business-only tick', asks.length > 0 && reviewed.length === asks.length,
+    `${reviewed.length} of ${count(asks.length, 'TEST ask')} approved by a named reviewer with the business-only tick`);
+  const shown = boardRows(tabs.give_take, true);
+  const approved = asks.filter((r) => s(r.status) === 'approved');
+  const onBoard = approved.filter((r) => shown.some((b) => b.id === s(r.public_id)));
+  // A board entry carries the id, the approved words, the help kind and the date, nothing else; and
+  // never the asker's address. (A name typed into the words is the reviewer's to edit out.)
+  const leaks = shown.filter((b) => approved.some((r) => s(r.public_id) === b.id)
+    && (Object.keys(b).sort().join() !== 'approved,ask,help,id' || approved.some((r) => s(r.public_id) === b.id && lower(r.email) && JSON.stringify(b).toLowerCase().includes(lower(r.email)))));
+  add("board: an approved TEST ask is on the test board with its approved words and no name or email", onBoard.length > 0 && leaks.length === 0,
+    onBoard.length ? `${count(onBoard.length, 'approved TEST ask')} on the test board${leaks.length ? `; ${count(leaks.length, 'carries', 'carry')} a name or address` : ', none carrying a name or address'}` : 'no TEST ask is approved and on the board (the run leaves one approved)');
+  const liveTest = boardRows(tabs.give_take, false).filter((b) => tabs.give_take.some((r) => s(r.public_id) === b.id && truthy(r.test)));
+  add('board: the production board shows no TEST ask', liveTest.length === 0, liveTest.length ? `${count(liveTest.length, 'TEST ask')} on the production board` : 'none');
+  const introduced = asks.filter((r) => s(r.status) === 'introduced' && s(r.both_said_yes_at)
+    && offers.some((o) => s(o.ask_public_id) === s(r.public_id) && s(o.status) === 'introduced' && s(o.both_said_yes_at)));
+  add('introductions by hand: a TEST ask and its TEST offer were marked introduced only after both said yes', introduced.length > 0,
+    `${count(introduced.length, 'TEST ask')} introduced with its offer, both yeses recorded`);
+  const needCode = [...gt, ...answers.filter((r) => s(r.newsletter) === 'yes')];
+  const noCode = needCode.filter((r) => !confirmed(r));
+  const notFirm = needCode.filter((r) => !firmInbox(r));
+  add('6-digit code: every TEST ask, offer and newsletter-ticked answer was confirmed by the email code, sent to a real firm inbox', needCode.length > 0 && noCode.length === 0 && notFirm.length === 0,
+    `${needCode.length - noCode.length} of ${count(needCode.length, 'entry', 'entries')} confirmed by code${notFirm.length ? `; ${count(notFirm.length, 'used', 'used')} an address outside ${FIRM_INBOX_DOMAINS.join(', ')}` : `, every one to a ${FIRM_INBOX_DOMAINS.join(' / ')} inbox`}`);
+  const unticked = answers.filter((r) => s(r.newsletter) === 'no');
+  const ticked = answers.filter((r) => s(r.newsletter) === 'yes');
+  add('consent box: a TEST answer with the box left unticked saved "no", and one with it ticked saved "yes"', unticked.length > 0 && ticked.length > 0,
+    `${count(unticked.length, 'answer')} saved "no", ${count(ticked.length, 'answer')} saved "yes"`);
+  const gtCsv = giveTakeCsv(tabs.give_take, 'all');
+  const missingGt = gt.filter((r) => { const line = giveTakeCsv([r], 'all').split('\r\n')[1] || ''; return !line.includes('"TEST"') || !gtCsv.includes(line); });
+  const formsById = new Map(tabs.forms.map((f) => [s(f.form_id), f]));
+  const missingAnswers = answers.filter((r) => {
+    const form = formsById.get(s(r.form_id));
+    if (!form) return true;
+    const line = responsesCsv(form, [r]).split('\r\n')[1] || '';
+    return !line.includes('"TEST"') || !responsesCsv(form, tabs.form_responses.filter((x) => s(x.form_id) === s(r.form_id))).includes(line);
+  });
+  add('export: the asks-and-gives export and each form\'s answers export carry every TEST entry, marked TEST', gt.length > 0 && answers.length > 0 && missingGt.length === 0 && missingAnswers.length === 0,
+    missingGt.length || missingAnswers.length ? `missing from the export: ${[...missingGt, ...missingAnswers].map((r) => s(r.gt_id || r.response_id)).join(', ')}` : `${count(gt.length + answers.length, 'TEST entry', 'TEST entries')} in the exports`);
+  return checks;
+}

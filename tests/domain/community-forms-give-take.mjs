@@ -13,7 +13,7 @@
  */
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
-import { fakeGoogle, loadFunctions, makeApp, sessionCookie, throwawayKey } from '../integration/community-harness.mjs';
+import { fakeGoogle, loadFunctions, makeApp, playFakeEntryRun, sessionCookie, throwawayKey } from '../integration/community-harness.mjs';
 
 let checks = 0;
 const ok = (c, m) => { assert.ok(c, m); checks += 1; };
@@ -443,6 +443,55 @@ let ask;
   ok(Date.parse(community.responseDeleteAt(plan.responses[0], plan.forms[0])) <= nowMs, 'on the 31st, the 24-month record is past its date');
   ok(Date.parse(community.responseDeleteAt(plan.responses[1], plan.forms[1])) > nowMs, 'and the 23-month one is not');
   ok(Date.parse(community.giveTakeDeleteAt(plan.giveTake[0])) <= nowMs && Date.parse(community.giveTakeDeleteAt(plan.giveTake[2])) > nowMs, 'the 12- and 11-month asks fall either side of the line');
+}
+
+// ---------------------------------------------------------------- 6b. the fake-entry run's results (Scooter, 1 Dec 2026)
+{
+  // "run the full end-to-end test with TEST entries on the live systems (review queue, saving, the
+  // 6-digit code with a real email, export, the consent box ...) and send me the results"
+  const fresh = async (skip) => { world = freshWorld(); await playFakeEntryRun(world.app, { secret: SECRET, cookie, skip }); return call('GET', '/api/intake/fake-entry-check'); };
+  const before = await fresh('');
+  const tabsBefore = JSON.stringify(world.google.state.tabs);
+  eq(before.status, 200, 'after a whole fake-entry run, the check passes');
+  ok(before.data.ok === true && before.data.checks.length === 10 && before.data.checks.every((c) => c.pass), `all ten checks pass: ${JSON.stringify(before.data.checks.filter((c) => !c.pass))}`);
+  eq(JSON.stringify(world.google.state.tabs), tabsBefore, 'the check is read only: the sheet is unchanged');
+  ok(!/@westpeek\.ventures|TEST Asker|TEST Giver|TEST Fake Entry/.test(before.text), 'the results carry no name and no address');
+  eq((await call('GET', '/api/intake/fake-entry-check', undefined, { secret: false })).status, 401, 'the check door needs the shared secret');
+  eq((await call('GET', '/api/intake/fake-entry-check?since=2020-01-01')).status, 400, 'a since older than 14 days is refused, so an old run never stands in');
+  eq((await call('GET', `/api/intake/fake-entry-check?since=${encodeURIComponent(new Date(Date.now() + 3600_000).toISOString())}`)).status, 400, 'a since in the future is refused');
+
+  world = freshWorld();
+  const empty = await call('GET', '/api/intake/fake-entry-check');
+  ok(empty.status === 422 && empty.data.ok === false && empty.data.checks.filter((c) => c.pass).length === 1, 'no run at all fails every check but "no TEST ask on the production board"; nothing done never reads as clean');
+
+  const failing = async (skip) => (await fresh(skip)).data.checks.filter((c) => !c.pass).map((c) => c.check.split(':')[0]);
+  ok((await failing('unticked')).includes('consent box'), 'no unticked-box answer: the consent-box check fails');
+  ok((await failing('ticked')).includes('consent box'), 'no ticked-box answer: the consent-box check fails');
+  const noCode = await failing('code');
+  ok(noCode.includes('6-digit code') && noCode.length === 1, `entries without the email code: only the code check fails (${noCode})`);
+  const notApproved = await failing('approve');
+  ok(['review queue', 'board', 'introductions by hand'].every((k) => notApproved.includes(k)), 'asks never approved: the review, board and introduction checks fail');
+  ok((await failing('introduce')).includes('introductions by hand'), 'never introduced: the introduction check fails');
+
+  world = freshWorld();
+  await playFakeEntryRun(world.app, { secret: SECRET, cookie, inbox: 'someone@gmail.com' });
+  const outside = (await call('GET', '/api/intake/fake-entry-check')).data.checks.find((c) => c.check.startsWith('6-digit code'));
+  ok(!outside.pass && /outside/.test(outside.detail), 'a code sent to an address outside the firm inboxes fails: the test must reach a real inbox we read');
+
+  world = freshWorld();
+  await playFakeEntryRun(world.app, { secret: SECRET, cookie });
+  const [h, ...rest] = world.google.state.tabs.intake_queue;
+  world.google.state.tabs.intake_queue = [h, ...rest.slice(1)];
+  const lost = (await call('GET', '/api/intake/fake-entry-check')).data.checks.find((c) => c.check.startsWith('review queue: every'));
+  ok(!lost.pass && /no Intake Queue item/.test(lost.detail), 'an entry whose review item is missing fails the review-queue check');
+
+  const R = (o) => ({ test: 'true', created_at: new Date().toISOString(), ...o });
+  // Enough rows to pass "saving" if they counted: two proof-fixture answers, and two asks and an offer from before the run.
+  const old = '2026-01-01T00:00:00.000Z';
+  const pure = community.fakeEntryChecks({ forms: [], intake_queue: [],
+    form_responses: [R({ response_id: 'r1', proof_fixture: 'true', newsletter: 'no' }), R({ response_id: 'r2', proof_fixture: 'true', newsletter: 'yes' })],
+    give_take: [R({ gt_id: 'g1', kind: 'ask', created_at: old }), R({ gt_id: 'g2', kind: 'ask', created_at: old }), R({ gt_id: 'g3', kind: 'offer', created_at: old })] }, new Date(Date.now() - 86400_000).toISOString());
+  ok(pure.find((c) => c.check.startsWith('saving: the TEST form')).pass === false && pure.find((c) => c.check.startsWith('saving: the TEST asks')).pass === false, 'a retention-proof fixture and a TEST row from before the run do not count');
 }
 
 // ---------------------------------------------------------------- 7. outages and broken data

@@ -6,10 +6,13 @@
  *   npm run community:member-count      -- --env production [--site https://joinwestpeek.com]
  *   npm run community:clear-test-entries -- --env production --targets '<json>' [--include-flagged] [--apply]
  *   npm run community:retention-proof   -- --env production
+ *   npm run community:fake-entry-check  -- --env production [--since <ISO date>]   (read only)
  *
  * --env production -> https://network.joinwestpeek.com ; --url <https origin> for a branch preview;
  * --env local -> the shipping functions over an in-memory sheet seeded with sample TEST rows (no
- * Google, no secret), so the script itself is proven without touching a real sheet.
+ * Google, no secret), so the script itself is proven without touching a real sheet. For
+ * fake-entry-check, local plays a practice fake-entry run first (--local-empty: none;
+ * --local-skip <unticked|ticked|code|approve|introduce>: one step left out).
  * The secret is WP_NETWORK_OS_INTAKE_SECRET from the environment (the job runner injects it); it is
  * never printed. Clearing is a dry run unless --apply is given. Exits non-zero on any failure
  * (NAMED_STOP=... on a missing secret or a bad argument) and prints one line starting
@@ -24,18 +27,18 @@ import { appendFileSync } from 'node:fs';
 const publicFetch = globalThis.fetch; // kept before --env local swaps in its fake Google fetch
 
 const [command, ...argv] = process.argv.slice(2);
-const COMMANDS = ['member-count', 'clear-test-entries', 'retention-proof'];
+const COMMANDS = ['member-count', 'clear-test-entries', 'retention-proof', 'fake-entry-check'];
 const arg = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (name) => argv.includes(`--${name}`);
 const stop = (code, why) => { console.error(`NAMED_STOP=${code} ${why}`); process.exit(2); };
 const reportPath = arg('report');
-const TITLES = { 'member-count': 'Members in the network list', 'clear-test-entries': 'Clearing your named test entries', 'retention-proof': 'The 24-month and 12-month deletions' };
+const TITLES = { 'member-count': 'Members in the network list', 'clear-test-entries': 'Clearing your named test entries', 'retention-proof': 'The 24-month and 12-month deletions', 'fake-entry-check': 'The end-to-end run with TEST entries' };
 function report(lines) {
   if (!reportPath) return;
   const when = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   appendFileSync(reportPath, `## ${TITLES[command]} (${envName}, ${when})\n${lines.map((l) => `- ${l}`).join('\n')}\n\n`);
 }
-const fail = (line, said) => { console.error(line); report([`NOT CLEAN: ${said}`]); process.exit(1); };
+const fail = (line, said) => { console.error(line); report(Array.isArray(said) ? said : [`NOT CLEAN: ${said}`]); process.exit(1); };
 
 if (!COMMANDS.includes(command)) stop('BAD_COMMAND', `use one of: ${COMMANDS.join(', ')}`);
 const envName = arg('env') || (arg('url') ? 'preview' : '');
@@ -57,11 +60,13 @@ if (command === 'clear-test-entries') {
 const body = command === 'clear-test-entries'
   ? { targets, include_flagged_test: flag('include-flagged'), ...(flag('apply') ? { apply: true, confirm: 'DELETE TEST ENTRIES' } : {}) }
   : undefined;
-const method = command === 'member-count' ? 'GET' : 'POST';
-const path = { 'member-count': '/api/intake/member-count', 'clear-test-entries': '/api/intake/test-entries', 'retention-proof': '/api/intake/retention-proof' }[command];
+const method = ['member-count', 'fake-entry-check'].includes(command) ? 'GET' : 'POST';
+const since = arg('since');
+if (since !== undefined && !Number.isFinite(Date.parse(since))) stop('BAD_SINCE', '--since must be a date, e.g. 2026-12-05');
+const path = { 'member-count': '/api/intake/member-count', 'clear-test-entries': '/api/intake/test-entries', 'retention-proof': '/api/intake/retention-proof', 'fake-entry-check': `/api/intake/fake-entry-check${since ? `?since=${encodeURIComponent(new Date(Date.parse(since)).toISOString())}` : ''}` }[command];
 
 async function localApp() {
-  const { fakeGoogle, loadFunctions, makeApp, throwawayKey } = await import('../../tests/integration/community-harness.mjs');
+  const { fakeGoogle, loadFunctions, makeApp, playFakeEntryRun, sessionCookie, throwawayKey } = await import('../../tests/integration/community-harness.mjs');
   const contract = (await import('../../_sheets_schema_contract.json', { with: { type: 'json' } })).default.tabs;
   const H = contract.contacts.headers;
   const row = (o) => H.map((h) => o[h] ?? '');
@@ -73,7 +78,13 @@ async function localApp() {
   globalThis.fetch = google.fetch;
   const secret = randomBytes(24).toString('hex');
   const env = { WP_NETWORK_OS_INTAKE_SECRET: secret, APP_SESSION_SECRET: randomBytes(24).toString('hex'), ADMIN_EMAIL_ALLOWLIST: 'scooter@westpeek.ventures', GOOGLE_SHEET_ID: 'sheet_local_door_ops', GOOGLE_SERVICE_ACCOUNT_EMAIL: 'sa@local.iam.gserviceaccount.com', GOOGLE_PRIVATE_KEY: throwawayKey() };
-  const app = makeApp(await loadFunctions(), env);
+  const fns = await loadFunctions();
+  const app = makeApp(fns, env);
+  // fake-entry-check: a practice fake-entry run first (the RUNBOOK's steps, through the shipping
+  // doors), unless --local-empty or --local-skip <step> asks for a run that should not come out clean.
+  if (command === 'fake-entry-check' && !flag('local-empty')) {
+    await playFakeEntryRun(app, { secret, cookie: await sessionCookie(fns, env.APP_SESSION_SECRET, 'scooter@westpeek.ventures'), skip: arg('local-skip') || '' });
+  }
   return { secret, send: (req) => app(req) };
 }
 
@@ -93,6 +104,13 @@ try {
   fail(`DOOR_OPS FAIL ${command} ${envName}: could not reach ${origin} (${String(error).slice(0, 160)})`, 'Network OS could not be reached, so nothing was checked or changed.');
 }
 const data = await res.json().catch(() => null);
+const where = envName === 'production' ? 'the live sheet' : envName === 'local' ? 'a practice sheet (local run, not the live one)' : 'the branch preview';
+// The fake-entry run's results: every check on its own line, each failure as NOT CLEAN, never left out.
+const checkLines = (checks) => checks.map((c) => c.pass ? `Passed: ${c.check} (${c.detail}).` : `NOT CLEAN: ${c.check} — ${c.detail}.`);
+if (command === 'fake-entry-check' && data && Array.isArray(data.checks) && data.checks.length && data.ok !== true) {
+  fail(`DOOR_OPS FAIL fake-entry-check ${envName}: ${data.checks.filter((c) => !c.pass).map((c) => `FAIL ${c.check}`).join('; ')}`,
+    [`NOT CLEAN on ${where}: ${data.checks.filter((c) => !c.pass).length} of ${data.checks.length} checks did not hold. Give & Take stays closed.`, ...checkLines(data.checks)]);
+}
 if (!data || !res.ok || data.ok !== true) {
   const failedChecks = Array.isArray(data?.checks) ? data.checks.filter((c) => !c.pass).map((c) => c.check) : [];
   fail(`DOOR_OPS FAIL ${command} ${envName}: HTTP ${res.status} ${JSON.stringify(data).slice(0, 600)}`,
@@ -101,7 +119,6 @@ if (!data || !res.ok || data.ok !== true) {
 
 const plain = (r) => `${r.tab === 'contacts' ? 'network list' : r.tab.replace('_', ' ')}: ${r.name || 'no name'}, ${r.email || 'no email'}, made ${r.created_at.slice(0, 10)}${r.why ? ` — ${r.why}` : ''}`;
 const members = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'member' : 'members'}`;
-const where = envName === 'production' ? 'the live sheet' : envName === 'local' ? 'a practice sheet (local run, not the live one)' : 'the branch preview';
 const list = (rows) => rows.map((r) => `${r.tab}:${r.id} (${r.created_at.slice(0, 10)}, ${r.name || '-'}, ${r.email || '-'})${r.why ? ` kept: ${r.why}` : ''}`).join('; ') || 'none';
 if (command === 'member-count') {
   const count = data.count;
@@ -128,10 +145,10 @@ if (command === 'member-count') {
       fail(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows ${shown}, Network OS counts ${count}`, `Network OS counts ${count}, but ${siteUrl.host}'s Join button shows ${shown}.`);
     }
     console.log(`DOOR_OPS OK member-count ${envName}: ${count} members in the network list; ${siteUrl.origin} Join button source shows ${shown}`);
-    report([`${members(count)} today: one per email address, without archived or merged contacts or test entries.`, `${siteUrl.host}'s Join button shows ${shown.toLocaleString('en-US')} (it is at most a minute behind).`]);
+    report([`${members(count)} today on ${where}: one per email address, without archived or merged contacts or test entries.`, `${siteUrl.host}'s Join button shows ${shown.toLocaleString('en-US')} (it is at most a minute behind).`]);
   } else {
     console.log(`DOOR_OPS OK member-count ${envName}: ${count} members in the network list`);
-    report([`${members(count)} today: one per email address, without archived or merged contacts or test entries.`]);
+    report([`${members(count)} today on ${where}: one per email address, without archived or merged contacts or test entries.`]);
   }
 } else if (command === 'clear-test-entries') {
   const keptLines = data.kept.map((r) => `Kept: ${plain(r)}`);
@@ -142,6 +159,9 @@ if (command === 'member-count') {
     console.log(`DOOR_OPS OK clear-test-entries ${envName}: deleted ${JSON.stringify(data.deleted)}, verified gone on a fresh read — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
     report([`Deleted ${data.clear.length} test ${data.clear.length === 1 ? 'entry' : 'entries'}, and a fresh read of ${where} shows ${data.clear.length === 1 ? 'it is' : 'they are all'} gone.`, ...data.clear.map((r) => `Gone: ${plain(r)}`), ...keptLines]);
   }
+} else if (command === 'fake-entry-check') {
+  console.log(`DOOR_OPS OK fake-entry-check ${envName}: ${data.checks.map((c) => `PASS ${c.check}`).join('; ')}`);
+  report([`Clean: all ${data.checks.length} checks passed on ${where}, for TEST entries made since ${data.since.slice(0, 10)}.`, ...checkLines(data.checks)]);
 } else {
   console.log(`DOOR_OPS OK retention-proof ${envName}: ${data.checks.map((c) => `${c.pass ? 'PASS' : 'FAIL'} ${c.check}`).join('; ')}`);
   report([`Clean: every check passed on ${where}, using records marked TEST.`, ...data.checks.map((c) => `Passed: ${c.check}.`)]);

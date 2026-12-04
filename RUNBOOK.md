@@ -25,7 +25,7 @@ sheet app".
 | `functions/api/intake/site-form.ts` | join-west-peek-main's lead handler — every West Peek website form lands on the `contacts` tab |
 | `functions/api/intake/forms/[slug].ts`, `functions/api/intake/form-response.ts`, `functions/api/intake/give-take/index.ts`, `functions/api/intake/give-take/board.ts` | join-west-peek-main (`functions/_lib/network-os.mjs`): joinwestpeek.com/f/<form>, /update and Give and Take. Same shared secret as site-form |
 | `functions/api/intake/member-count.ts` | join-west-peek-main (`fetchMemberCount`): the live number on the joinwestpeek.com Join button. A number only |
-| `functions/api/intake/test-entries.ts`, `functions/api/intake/retention-proof.ts` | only `scripts/community/door-ops.mjs` (the publish-time operations below), never a site |
+| `functions/api/intake/test-entries.ts`, `functions/api/intake/retention-proof.ts`, `functions/api/intake/fake-entry-check.ts` | only `scripts/community/door-ops.mjs` (the publish-time operations below), never a site |
 | `functions/api/intake/pitch-lab.ts`, `functions/api/intake/pitch-lab-profile.ts` | west-peek-pitch-lab (see `docs/PITCH_LAB_HANDOFF_CONTRACT.md`) |
 | `functions/api/sheets/snapshot.ts`, `functions/api/intake/create.ts` | West Peek OS's Network OS client |
 
@@ -80,12 +80,24 @@ This Network OS's branch previews cannot sign in (its preview environment holds 
    (`WP_NETWORK_OS_PREVIEW_URL` accepting `https://network.joinwestpeek.com`, or the preview reading
    `WP_NETWORK_OS_INTAKE_URL`), sends `test: true` on every answer, ask and offer, and adds `?include_test=1` to
    its board read. Its production site never sends either.
-2. On that joinwestpeek.com preview: fill a published form (newsletter box left unticked once, ticked once), send
-   a TEST ask and a TEST offer, each through the 6-digit email code.
-3. In production Network OS (signed in): see each in the Intake Queue and in Forms / Give and Take; approve the
-   TEST ask with the business-only tick; reload the preview's Give and Take board and see the approved words with
-   no name; mark introduced after both yeses; export asks and gives to CSV.
-4. "Clear TEST entries" in Network OS. The production board never showed a TEST ask at any step.
+2. On that joinwestpeek.com preview, every entry from a **real firm inbox we read** (an address at
+   westpeek.ventures, joinwestpeek.com or westpeekproductions.com, e.g. `info@westpeek.ventures`, plus-addressed
+   for the giver), so the 6-digit code really arrives and is typed in: fill a published form twice (newsletter box
+   left unticked once, ticked once); send **two** TEST asks and, once one is approved, a TEST offer on it, each
+   through the 6-digit email code.
+3. In production Network OS (signed in): see each in the Intake Queue and in Forms / Give and Take; approve **both**
+   TEST asks with the business-only tick; reload the preview's Give and Take board and see the approved words with
+   no name; mark the ask with the offer introduced after both yeses, and leave the other approved; export asks and
+   gives to CSV.
+4. **Write the results:** `npm run community:fake-entry-check -- --env production --since <the run's date>
+   --report <DELIVERABLES_DIR>/publish-results.md`. Read only. It checks, on the live sheet, each part Scooter
+   named: saving (answers, asks, offer), the review queue (every entry has its Intake Queue item; asks approved by a
+   named reviewer with the business-only tick), the board (an approved TEST ask with no name or address; the
+   production board shows no TEST ask), introductions by hand (both yeses recorded), the 6-digit code (every ask,
+   offer and ticked answer code-confirmed, to a firm inbox), the consent box ("no" unticked, "yes" ticked) and the
+   exports (asks-and-gives and the form's answers carry every TEST entry). Each line is `Passed:` or `NOT CLEAN:`;
+   a run with nothing in it is NOT CLEAN, never clean. The deletions are `community:retention-proof` (step 3 below).
+5. "Clear TEST entries" in Network OS. The production board never showed a TEST ask at any step.
 
 ### Scooter's 1 Dec 2026 asks on this side
 - **Member count** (`GET /api/intake/member-count`, `memberCount` in community.ts): the network list (`contacts`),
@@ -122,7 +134,9 @@ It names people and addresses, so it goes to him as a private deliverable, never
    Company entries, by the address in his 1 Dec email. A fresh read proves they are gone.
 5. join-west-peek-main lands. Its live check runs `community:member-count -- --site https://joinwestpeek.com`
    so the Join button's number is proven to match.
-6. The fake-entry run above. Give and Take opens only after he approves the results and the privacy words.
+6. The fake-entry run above, ending with `community:fake-entry-check -- --env production --report
+   <DELIVERABLES_DIR>/publish-results.md`, which appends its results to the same file. Give and Take opens only
+   after that file has no NOT CLEAN line, he has the results, and he approves the privacy words.
 
 ## How to make a change
 1. Branch `work/<slug>` off `main`.
@@ -158,7 +172,7 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | `tests/integration/trigger-sheet-safety.mjs` | Gmail trigger to sheet writes stay safe (`npm run validate:trigger-sheet-proof`) |
 | `scripts/check-no-plaintext-secrets.mjs` | no plaintext secrets committed |
 | `tests/domain/community-forms-give-take.mjs` (`npm run test:community`) | Forms and Give and Take end to end on the shipping handlers over an in-memory sheet: gates, draft/publish/close, the FORM contract, answers to review not contacts, the anonymous board, both-yes intros, exports, retention, TEST clearing, outages |
-| `tests/domain/door-ops-site-check.mjs` (in `npm run test:community`) | door-ops' `--site` Join-button check, and that `--report` writes every outcome for Scooter, a failure as NOT CLEAN, a local run never called live |
+| `tests/domain/door-ops-site-check.mjs` (in `npm run test:community`) | door-ops' `--site` Join-button check, and that `--report` writes every outcome for Scooter, a failure as NOT CLEAN, a local run never called live; the fake-entry check's full list, a missing step or no run at all as NOT CLEAN |
 | `scripts/community/first-run.mjs` (`npm run first-run -- --url <preview>`) | a deployed Network OS keeps its sign-in and door gates; then Scooter's first session in a real browser on the built app (fake sheet): make, save, reload, publish a form, see a TEST answer; approve a TEST ask, reload, board carries no name. Prints `FIRST_RUN OK` |
 
 Prove a new guard negatively before merging: plant the defect, watch it fail, remove it.
@@ -173,7 +187,8 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
 - `community:member-count` — `node scripts/community/door-ops.mjs member-count` (`--env production|local`; prints the Join button's real number; `--site <https origin>` also proves the site shows it)
 - `community:clear-test-entries` — `node scripts/community/door-ops.mjs clear-test-entries` (`--targets '<json>' [--include-flagged] [--apply]`; dry run unless `--apply`)
 - `community:retention-proof` — `node scripts/community/door-ops.mjs retention-proof` (TEST records either side of the 24- and 12-month lines, real rules, all removed after)
-- All three `community:*` door-ops take `--report <file.md>`: the plain-words results for Scooter, appended per run
+- `community:fake-entry-check` — `node scripts/community/door-ops.mjs fake-entry-check` (read only; `--since <date>`; the fake-entry run's results, each check PASS or NOT CLEAN)
+- All four `community:*` door-ops take `--report <file.md>`: the plain-words results for Scooter, appended per run
 - `community:local-preview` — `node scripts/community/local-preview.mjs` (local app over a fake sheet; never a real one)
 - `test:ai-helper-approval-flow` — `node tests/integration/ai-helper-approval-flow.mjs`
 - `test:contact-list` — `node --experimental-strip-types tests/domain/contact-list.mjs`

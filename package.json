@@ -159,7 +159,8 @@
     "community:local-preview": "node scripts/community/local-preview.mjs",
     "community:member-count": "node scripts/community/door-ops.mjs member-count",
     "community:clear-test-entries": "node scripts/community/door-ops.mjs clear-test-entries",
-    "community:retention-proof": "node scripts/community/door-ops.mjs retention-proof"
+    "community:retention-proof": "node scripts/community/door-ops.mjs retention-proof",
+    "community:fake-entry-check": "node scripts/community/door-ops.mjs fake-entry-check"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",

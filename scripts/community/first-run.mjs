@@ -39,7 +39,7 @@ if (deployed) {
     const r = await get(`${deployed}${path}`);
     step(r.status === 401, `deployed: ${path} refuses without a sign-in (${r.status})`);
   }
-  for (const path of ['/api/intake/forms/current-update', '/api/intake/give-take/board', '/api/intake/member-count']) {
+  for (const path of ['/api/intake/forms/current-update', '/api/intake/give-take/board', '/api/intake/member-count', '/api/intake/fake-entry-check']) {
     const r = await get(`${deployed}${path}`);
     step([401, 503].includes(r.status), `deployed: ${path} refuses without the shared secret (${r.status})`);
   }
