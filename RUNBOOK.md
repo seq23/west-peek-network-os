@@ -104,6 +104,23 @@ This Network OS's branch previews cannot sign in (its preview environment holds 
   removes every record it wrote. `npm run community:retention-proof -- --env production`.
 - A student's **college** from the homepage sign-up lands in the contact's `context_summary` next to the role.
 
+### What holds the joinwestpeek.com preview's count and TEST run, and the order at the publish
+Checked 4 Dec 2026: this repo's branch preview answers `503 SHARED_SECRET_MISSING` on every `/api/intake/*`
+door, and production answers `401` on `/api/intake/member-count` because the door is not on `main` yet. Adding
+`WP_NETWORK_OS_INTAKE_SECRET` to the branch preview would **not** fix this: the preview environment holds no
+Google credentials, so it cannot read the sheet (see the fake-entry run above). The real count and the TEST run
+need **production Network OS carrying these doors**, so they run in this order at the publish (LAND):
+1. This repo's PR lands first. The new doors only answer callers that hold the shared secret, and Give and Take
+   stays closed on the site, so nothing a visitor sees changes yet.
+2. `npm run community:member-count -- --env production` gives today's real number (his 1 Dec question).
+3. `npm run community:retention-proof -- --env production` proves the 24-month and 12-month deletions live.
+4. `npm run community:clear-test-entries -- --env production --targets '<json>' --include-flagged`. Dry run
+   first; then `--apply` for his Saturday TEST sign-up and Sunday's Test Company entries. A fresh read proves
+   they are gone.
+5. join-west-peek-main lands. Its live check runs `community:member-count -- --site https://joinwestpeek.com`
+   so the Join button's number is proven to match.
+6. The fake-entry run above. Give and Take opens only after he approves the results and the privacy words.
+
 ## How to make a change
 1. Branch `work/<slug>` off `main`.
 2. Edit under `src/` or `functions/`. A change to an intake route updates its test in `tests/domain/`
