@@ -112,11 +112,14 @@ Google credentials, so it cannot read the sheet (see the fake-entry run above). 
 need **production Network OS carrying these doors**, so they run in this order at the publish (LAND):
 1. This repo's PR lands first. The new doors only answer callers that hold the shared secret, and Give and Take
    stays closed on the site, so nothing a visitor sees changes yet.
+Steps 2–5 each add `--report <DELIVERABLES_DIR>/publish-results.md`: door-ops appends what happened in plain
+words (a failure as `NOT CLEAN: …`, never left out), and that one file is the results Scooter asked to be sent.
+It names people and addresses, so it goes to him as a private deliverable, never into this public repo.
 2. `npm run community:member-count -- --env production` gives today's real number (his 1 Dec question).
 3. `npm run community:retention-proof -- --env production` proves the 24-month and 12-month deletions live.
 4. `npm run community:clear-test-entries -- --env production --targets '<json>' --include-flagged`. Dry run
-   first; then `--apply` for his Saturday TEST sign-up and Sunday's Test Company entries. A fresh read proves
-   they are gone.
+   first; then `--apply` for his Saturday (28 Nov) TEST sign-up under his name and Sunday's (29 Nov) Test
+   Company entries, by the address in his 1 Dec email. A fresh read proves they are gone.
 5. join-west-peek-main lands. Its live check runs `community:member-count -- --site https://joinwestpeek.com`
    so the Join button's number is proven to match.
 6. The fake-entry run above. Give and Take opens only after he approves the results and the privacy words.
@@ -155,6 +158,7 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | `tests/integration/trigger-sheet-safety.mjs` | Gmail trigger to sheet writes stay safe (`npm run validate:trigger-sheet-proof`) |
 | `scripts/check-no-plaintext-secrets.mjs` | no plaintext secrets committed |
 | `tests/domain/community-forms-give-take.mjs` (`npm run test:community`) | Forms and Give and Take end to end on the shipping handlers over an in-memory sheet: gates, draft/publish/close, the FORM contract, answers to review not contacts, the anonymous board, both-yes intros, exports, retention, TEST clearing, outages |
+| `tests/domain/door-ops-site-check.mjs` (in `npm run test:community`) | door-ops' `--site` Join-button check, and that `--report` writes every outcome for Scooter, a failure as NOT CLEAN, a local run never called live |
 | `scripts/community/first-run.mjs` (`npm run first-run -- --url <preview>`) | a deployed Network OS keeps its sign-in and door gates; then Scooter's first session in a real browser on the built app (fake sheet): make, save, reload, publish a form, see a TEST answer; approve a TEST ask, reload, board carries no name. Prints `FIRST_RUN OK` |
 
 Prove a new guard negatively before merging: plant the defect, watch it fail, remove it.
@@ -169,6 +173,7 @@ Derived by Porter from this repo's `package.json` because the RUNBOOK had no suc
 - `community:member-count` — `node scripts/community/door-ops.mjs member-count` (`--env production|local`; prints the Join button's real number; `--site <https origin>` also proves the site shows it)
 - `community:clear-test-entries` — `node scripts/community/door-ops.mjs clear-test-entries` (`--targets '<json>' [--include-flagged] [--apply]`; dry run unless `--apply`)
 - `community:retention-proof` — `node scripts/community/door-ops.mjs retention-proof` (TEST records either side of the 24- and 12-month lines, real rules, all removed after)
+- All three `community:*` door-ops take `--report <file.md>`: the plain-words results for Scooter, appended per run
 - `community:local-preview` — `node scripts/community/local-preview.mjs` (local app over a fake sheet; never a real one)
 - `test:ai-helper-approval-flow` — `node tests/integration/ai-helper-approval-flow.mjs`
 - `test:contact-list` — `node --experimental-strip-types tests/domain/contact-list.mjs`

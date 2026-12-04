@@ -14,8 +14,12 @@
  * never printed. Clearing is a dry run unless --apply is given. Exits non-zero on any failure
  * (NAMED_STOP=... on a missing secret or a bad argument) and prints one line starting
  * `DOOR_OPS OK <command>` when the operation did what it says.
+ *
+ * --report <file.md> also appends what happened, in plain words, to a results file for Scooter (his
+ * 1 Dec ask: "send me the results"). A failure is written there too, as NOT CLEAN, never left out.
  */
 import { randomBytes } from 'node:crypto';
+import { appendFileSync } from 'node:fs';
 
 const publicFetch = globalThis.fetch; // kept before --env local swaps in its fake Google fetch
 
@@ -24,6 +28,14 @@ const COMMANDS = ['member-count', 'clear-test-entries', 'retention-proof'];
 const arg = (name) => { const i = argv.indexOf(`--${name}`); return i >= 0 ? argv[i + 1] : undefined; };
 const flag = (name) => argv.includes(`--${name}`);
 const stop = (code, why) => { console.error(`NAMED_STOP=${code} ${why}`); process.exit(2); };
+const reportPath = arg('report');
+const TITLES = { 'member-count': 'Members in the network list', 'clear-test-entries': 'Clearing your named test entries', 'retention-proof': 'The 24-month and 12-month deletions' };
+function report(lines) {
+  if (!reportPath) return;
+  const when = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
+  appendFileSync(reportPath, `## ${TITLES[command]} (${envName}, ${when})\n${lines.map((l) => `- ${l}`).join('\n')}\n\n`);
+}
+const fail = (line, said) => { console.error(line); report([`NOT CLEAN: ${said}`]); process.exit(1); };
 
 if (!COMMANDS.includes(command)) stop('BAD_COMMAND', `use one of: ${COMMANDS.join(', ')}`);
 const envName = arg('env') || (arg('url') ? 'preview' : '');
@@ -78,21 +90,23 @@ let res;
 try {
   res = await send(new Request(origin + path, { method, headers, body: body ? JSON.stringify(body) : undefined, signal: AbortSignal.timeout(60_000) }));
 } catch (error) {
-  console.error(`DOOR_OPS FAIL ${command} ${envName}: could not reach ${origin} (${String(error).slice(0, 160)})`);
-  process.exit(1);
+  fail(`DOOR_OPS FAIL ${command} ${envName}: could not reach ${origin} (${String(error).slice(0, 160)})`, 'Network OS could not be reached, so nothing was checked or changed.');
 }
 const data = await res.json().catch(() => null);
 if (!data || !res.ok || data.ok !== true) {
-  console.error(`DOOR_OPS FAIL ${command} ${envName}: HTTP ${res.status} ${JSON.stringify(data).slice(0, 600)}`);
-  process.exit(1);
+  const failedChecks = Array.isArray(data?.checks) ? data.checks.filter((c) => !c.pass).map((c) => c.check) : [];
+  fail(`DOOR_OPS FAIL ${command} ${envName}: HTTP ${res.status} ${JSON.stringify(data).slice(0, 600)}`,
+    failedChecks.length ? `these did not hold: ${failedChecks.join('; ')}.` : `Network OS refused (HTTP ${res.status}), so this did not run.`);
 }
 
+const plain = (r) => `${r.tab === 'contacts' ? 'network list' : r.tab.replace('_', ' ')}: ${r.name || 'no name'}, ${r.email || 'no email'}, made ${r.created_at.slice(0, 10)}${r.why ? ` — ${r.why}` : ''}`;
+const members = (n) => `${n.toLocaleString('en-US')} ${n === 1 ? 'member' : 'members'}`;
+const where = envName === 'production' ? 'the live sheet' : envName === 'local' ? 'a practice sheet (local run, not the live one)' : 'the branch preview';
 const list = (rows) => rows.map((r) => `${r.tab}:${r.id} (${r.created_at.slice(0, 10)}, ${r.name || '-'}, ${r.email || '-'})${r.why ? ` kept: ${r.why}` : ''}`).join('; ') || 'none';
 if (command === 'member-count') {
   const count = data.count;
   if (!Number.isInteger(count) || count < 1) {
-    console.error(`DOOR_OPS FAIL member-count ${envName}: the door answered ok without a whole number of members (${JSON.stringify(count)})`);
-    process.exit(1);
+    fail(`DOOR_OPS FAIL member-count ${envName}: the door answered ok without a whole number of members (${JSON.stringify(count)})`, 'Network OS gave no usable count.');
   }
   // --site <https origin>: prove the number reaches the public site's Join button source too
   // (joinwestpeek.com/api/member-count, the endpoint the homepage button reads). It is cached for
@@ -106,22 +120,29 @@ if (command === 'member-count') {
       const r = await publicFetch(siteUrl, { headers: { accept: 'application/json' }, signal: AbortSignal.timeout(30_000) });
       const j = await r.json().catch(() => null);
       shown = r.ok && j && j.ok === true && Number.isInteger(j.count) ? j.count : null;
-      if (shown === null) { console.error(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows no number (HTTP ${r.status}), so its Join button reads "Join West Peek"`); process.exit(1); }
+      if (shown === null) fail(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows no number (HTTP ${r.status}), so its Join button reads "Join West Peek"`, `Network OS counts ${count}, but ${siteUrl.host} shows no number, so its Join button reads "Join West Peek".`);
     } catch (error) {
-      console.error(`DOOR_OPS FAIL member-count ${envName}: could not reach ${siteUrl.origin} (${String(error).slice(0, 160)})`);
-      process.exit(1);
+      fail(`DOOR_OPS FAIL member-count ${envName}: could not reach ${siteUrl.origin} (${String(error).slice(0, 160)})`, `Network OS counts ${count}, but ${siteUrl.host} could not be reached to check the Join button.`);
     }
     if (Math.abs(shown - count) > 25) {
-      console.error(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows ${shown}, Network OS counts ${count}`);
-      process.exit(1);
+      fail(`DOOR_OPS FAIL member-count ${envName}: ${siteUrl.origin} shows ${shown}, Network OS counts ${count}`, `Network OS counts ${count}, but ${siteUrl.host}'s Join button shows ${shown}.`);
     }
     console.log(`DOOR_OPS OK member-count ${envName}: ${count} members in the network list; ${siteUrl.origin} Join button source shows ${shown}`);
+    report([`${members(count)} today: one per email address, without archived or merged contacts or test entries.`, `${siteUrl.host}'s Join button shows ${shown.toLocaleString('en-US')} (it is at most a minute behind).`]);
   } else {
     console.log(`DOOR_OPS OK member-count ${envName}: ${count} members in the network list`);
+    report([`${members(count)} today: one per email address, without archived or merged contacts or test entries.`]);
   }
 } else if (command === 'clear-test-entries') {
-  if (data.dry_run) console.log(`DOOR_OPS OK clear-test-entries ${envName} DRY RUN: would clear ${data.clear.length} — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
-  else console.log(`DOOR_OPS OK clear-test-entries ${envName}: deleted ${JSON.stringify(data.deleted)}, verified gone on a fresh read — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
+  const keptLines = data.kept.map((r) => `Kept: ${plain(r)}`);
+  if (data.dry_run) {
+    console.log(`DOOR_OPS OK clear-test-entries ${envName} DRY RUN: would clear ${data.clear.length} — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
+    report([`Dry run, nothing deleted yet. ${data.clear.length} test ${data.clear.length === 1 ? 'entry' : 'entries'} found.`, ...data.clear.map((r) => `Would delete: ${plain(r)}`), ...keptLines]);
+  } else {
+    console.log(`DOOR_OPS OK clear-test-entries ${envName}: deleted ${JSON.stringify(data.deleted)}, verified gone on a fresh read — ${list(data.clear)} | kept ${data.kept.length} — ${list(data.kept)}`);
+    report([`Deleted ${data.clear.length} test ${data.clear.length === 1 ? 'entry' : 'entries'}, and a fresh read of ${where} shows ${data.clear.length === 1 ? 'it is' : 'they are all'} gone.`, ...data.clear.map((r) => `Gone: ${plain(r)}`), ...keptLines]);
+  }
 } else {
   console.log(`DOOR_OPS OK retention-proof ${envName}: ${data.checks.map((c) => `${c.pass ? 'PASS' : 'FAIL'} ${c.check}`).join('; ')}`);
+  report([`Clean: every check passed on ${where}, using records marked TEST.`, ...data.checks.map((c) => `Passed: ${c.check}.`)]);
 }
