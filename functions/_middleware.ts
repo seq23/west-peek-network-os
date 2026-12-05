@@ -19,6 +19,19 @@ const PUBLIC_PREFIXES = [
   // {"ok":true,"sheet":"failed"}. tests/domain/site-form-intake.mjs now
   // drives this middleware for both directions.
   '/api/intake/site-form',
+  // The Forms and Give and Take doors joinwestpeek.com calls server to server (Scooter, 28 Nov
+  // 2026). Each checks the same shared secret as site-form itself; none has a session. The screens'
+  // own APIs (/api/forms, /api/give-take, /api/community) are NOT listed: they need a sign-in.
+  '/api/intake/forms/',
+  '/api/intake/form-response',
+  '/api/intake/give-take',
+  // Scooter, 1 Dec 2026: the Join button's live count, and the two publish-time operations (clear his
+  // named test entries; prove the 24- and 12-month deletions). Same secret gate (doorGate), no session.
+  '/api/intake/member-count',
+  '/api/intake/test-entries',
+  '/api/intake/retention-proof',
+  // and the read-only results of the fake-entry run before Give and Take opens (same gate).
+  '/api/intake/fake-entry-check',
   '/api/triggers/check',
   '/e/',
   '/assets/'

@@ -114,6 +114,10 @@ equal(contact.relationship_type, 'Website form — westpeek.ventures / founder_a
 equal(contact.created_by, 'site_form:westpeek.ventures:founder_apply', 'created_by names the door, host and form');
 equal(contact.updated_by, contact.created_by, 'updated_by matches created_by on creation');
 ok(contact.context_summary.includes('We build widgets'), 'the message text reaches context_summary');
+// Scooter, 1 Dec 2026: the homepage sign-up asks a student for their college or university.
+const student = mod.buildSiteFormContact({ email: 'student@example.com', name: 'Sam Student', role: 'Student', college: 'LeMoyne-Owen College', city: 'Memphis', company: '', host: 'joinwestpeek.com', form: 'community_join_home', submission_id: 'sub_college' }, REAL_PROOF);
+ok(student.context_summary.includes('college: LeMoyne-Owen College'), "a student's college reaches the network list (context_summary)");
+ok(student.context_summary.includes('role: Student | college: LeMoyne-Owen College | city: Memphis'), 'right after their role, before the city');
 ok(contact.tags.split(', ').includes('westpeek.ventures'), 'the site host is a tag');
 ok(contact.tags.split(', ').includes('founder_apply'), 'the form name is a tag');
 ok(contact.tags.split(', ').includes('Pitch'), 'a founder form is tagged Pitch');

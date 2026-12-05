@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, BookOpen, CalendarDays, CheckCircle2, ContactRound, Home, Inbox, Menu, Moon, Plus, Settings, Sparkles, Sun, Users, UserRoundPlus, X } from 'lucide-react';
+import { Bell, BookOpen, CalendarDays, CheckCircle2, ClipboardList, ContactRound, Handshake, Home, Inbox, Menu, Moon, Plus, Settings, Sparkles, Sun, Users, UserRoundPlus, X } from 'lucide-react';
 import { useTheme, type Theme } from './theme';
 import { Dashboard } from './Dashboard';
 import { GmailSyncControl } from './GmailSyncControl';
@@ -9,6 +9,8 @@ import { CaptureStudio } from './CaptureStudio';
 import { EventsPage } from './Events';
 import { NetworkPage } from './Network';
 import { Introductions } from './Introductions';
+import { FormsPage } from './Forms';
+import { GiveTakePage } from './GiveTake';
 import { friendlyWhen, humanize, relativeWhen } from './format';
 import { clippedText, displayText } from './text';
 import { store } from '../data/store';
@@ -16,13 +18,15 @@ import { createSheetContact, createSheetIntake, decideSheetApproval, fetchSheetS
 import type { AiSuggestionRecord, ApprovalRecord, ContactRecord, DealFlowProspect, IntakeRecord, NotificationRecord, Owner, RelationshipTouch, TouchMethod } from '../domain/types';
 import { HANDWRITTEN_VENDORS, type HandwrittenVendor } from '../domain/handwrittenVendors';
 
-type Page = 'dashboard' | 'instructions' | 'events' | 'add' | 'introductions' | 'intake' | 'contacts' | 'touches' | 'approvals' | 'notifications' | 'ai' | 'settings';
+type Page = 'dashboard' | 'instructions' | 'events' | 'forms' | 'give_take' | 'add' | 'introductions' | 'intake' | 'contacts' | 'touches' | 'approvals' | 'notifications' | 'ai' | 'settings';
 
 const navItems: Array<{ page: Page; label: string; icon: React.ReactNode }> = [
   { page: 'dashboard', label: 'Dashboard', icon: <Home size={17} /> },
   { page: 'contacts', label: 'West Peek Network', icon: <Users size={17} /> },
   { page: 'introductions', label: 'Introductions', icon: <UserRoundPlus size={17} /> },
   { page: 'events', label: 'Events', icon: <CalendarDays size={17} /> },
+  { page: 'forms', label: 'Forms', icon: <ClipboardList size={17} /> },
+  { page: 'give_take', label: 'Give & Take', icon: <Handshake size={17} /> },
   { page: 'add', label: 'Add Person', icon: <Plus size={17} /> },
   { page: 'intake', label: 'Intake Queue', icon: <Inbox size={17} /> },
   { page: 'touches', label: 'Touchpoints', icon: <ContactRound size={17} /> },
@@ -290,6 +294,8 @@ export function App() {
           gmailOauthCapturedAt: oauthStatus.token_captured_at
         }} gmailSyncControl={<GmailSyncControl authenticated={session.authenticated} compact onRefresh={() => reloadSheetsSnapshot('Gmail sync complete. Intake Queue refreshed.', true)} />} />}
         {page === 'instructions' && <Instructions />}
+        {page === 'forms' && <FormsPage openIntake={() => { setPage('intake'); void reloadSheetsSnapshot(undefined, true); }} />}
+        {page === 'give_take' && <GiveTakePage />}
         {page === 'events' && <EventsPage events={data.events} attendees={data.eventAttendees} onAttendeeLifecycle={(id, action) => { void handleLifecycle('event_attendee', id, action); }} onSaved={(nextMessage) => void reloadSheetsSnapshot(nextMessage || 'Event data saved to Google Sheets.')} />}
         {page === 'add' && <><div className="segmented add-mode-tabs" role="group" aria-label="Add person method"><button type="button" className={addMode === 'manual' ? 'active' : ''} aria-pressed={addMode === 'manual'} onClick={() => setAddMode('manual')}>Enter details</button><button type="button" className={addMode === 'capture' ? 'active' : ''} aria-pressed={addMode === 'capture'} onClick={() => setAddMode('capture')}>Card / voice capture</button></div>{addMode === 'manual' ? <AddPerson onAdded={handleAdded} /> : <CaptureStudio events={data.events} onSaved={() => void reloadSheetsSnapshot('Capture saved to Google Sheets.')} />}</>}
         {page === 'intake' && <IntakePage gmailSyncControl={<GmailSyncControl authenticated={session.authenticated} onRefresh={() => reloadSheetsSnapshot('Gmail sync complete. Intake Queue refreshed.', true)} />} rows={data.intake} mutationKey={mutationKey} onCapture={(raw) => { void handleIntakeCapture(raw); }} onConvert={(id, conversion) => { void handleIntakeReview(id, 'convert', conversion); }} onAttach={(id) => { void handleIntakeReview(id, 'attach'); }} onDismiss={(id) => { void handleIntakeReview(id, 'dismiss'); }} />}

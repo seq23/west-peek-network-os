@@ -20,8 +20,20 @@ export const TAB_HEADERS = {
   oauth_tokens: ['token_id', 'created_at', 'updated_at', 'provider', 'user_email', 'scope', 'token_type', 'expires_in', 'encrypted_payload', 'encryption_iv', 'encryption_algorithm', 'status', ...PROOF_HEADERS],
   events: ['event_id', 'created_at', 'updated_at', 'event_name', 'event_slug', 'event_date', 'location', 'owner_email', 'status', 'notes', 'public_form_enabled', 'public_form_url', ...PROOF_HEADERS],
   event_attendees: ['event_attendee_id', 'event_id', 'event_name', 'event_slug', 'created_at', 'updated_at', 'public_name', 'public_email', 'public_company', 'public_title', 'public_phone', 'public_linkedin', 'public_interest', 'private_context', 'private_voice_transcript', 'ai_summary', 'review_status', 'confidence', 'missing_fields', 'source_type', 'created_by', 'source_intake_id', 'consent_follow_up', ...PROOF_HEADERS],
-  provider_replay_guard: ['replay_id', 'created_at', 'provider', 'signature_hash', 'submitted_at', 'source_ip', 'status', ...PROOF_HEADERS]
+  provider_replay_guard: ['replay_id', 'created_at', 'provider', 'signature_hash', 'submitted_at', 'source_ip', 'status', ...PROOF_HEADERS],
+  forms: ['form_id', 'created_at', 'updated_at', 'slug', 'title', 'intro', 'kind', 'status', 'questions_json', 'published_at', 'closed_at', 'created_by', 'updated_by', ...PROOF_HEADERS],
+  form_responses: ['response_id', 'created_at', 'updated_at', 'form_id', 'form_slug', 'form_title', 'form_updated_at', 'submission_id', 'host', 'name', 'email', 'answers_json', 'newsletter', 'email_confirmed_at', 'intake_id', 'test', 'delete_requested_at', 'delete_requested_by', ...PROOF_HEADERS],
+  give_take: ['gt_id', 'created_at', 'updated_at', 'kind', 'public_id', 'ask_public_id', 'status', 'name', 'email', 'words', 'public_words', 'help_kind', 'share_consent_at', 'newsletter', 'email_confirmed_at', 'reviewer', 'reviewed_by', 'reviewed_at', 'business_only_confirmed', 'both_said_yes_at', 'introduced_at', 'intro_note', 'ended_at', 'intake_id', 'host', 'submission_id', 'test', ...PROOF_HEADERS]
 } as const;
+
+/**
+ * The three tabs Forms and Give and Take keep (Scooter, 28 Nov 2026). They are NEW tabs: a sheet
+ * that predates them simply does not have them yet, so `createMissingTabs` makes each one that is
+ * absent, with its exact header row, before the first read. It never touches a tab that exists —
+ * an existing tab with the wrong headers still fails closed with SHEETS_SCHEMA_MISMATCH.
+ */
+export const COMMUNITY_TABS = ['forms', 'form_responses', 'give_take'] as const satisfies readonly SheetTabName[];
+type SheetTabName = keyof typeof TAB_HEADERS;
 
 export type SheetTab = keyof typeof TAB_HEADERS;
 
@@ -104,6 +116,38 @@ export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, ro
     throw new Error(`SHEETS_READBACK_STALE:${tab}:${uniqueKey}`);
   }
   return { row_number: rowNumber, record: readback };
+}
+
+const createdTabsChecked = new Map<string, number>();
+
+/** Create each listed tab that does not exist yet, with exactly its contract headers. Additive only. */
+export async function createMissingTabs(env: RuntimeEnv, tabs: readonly SheetTab[]) {
+  assertSheetsConfigured(env);
+  const cacheKey = `${env.GOOGLE_SHEET_ID}:${tabs.join(',')}`;
+  if (Date.now() - (createdTabsChecked.get(cacheKey) || 0) < 10 * 60_000) return { created: [] as string[] };
+  const token = await getServiceAccountToken(env);
+  const metadataResponse = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}?fields=sheets.properties`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!metadataResponse.ok) throw new Error(`SHEETS_METADATA_READ_FAILED:${metadataResponse.status}:${await metadataResponse.text()}`);
+  const metadata = await metadataResponse.json() as { sheets?: Array<{ properties?: { title?: string } }> };
+  const existing = new Set((metadata.sheets || []).map((sheet) => sheet.properties?.title));
+  const missing = tabs.filter((tab) => !existing.has(tab));
+  if (missing.length) {
+    const create = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}:batchUpdate`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ requests: missing.map((tab) => ({ addSheet: { properties: { title: tab, gridProperties: { frozenRowCount: 1, columnCount: TAB_HEADERS[tab].length } } } })) })
+    });
+    if (!create.ok) throw new Error(`SHEETS_CREATE_TABS_FAILED:${create.status}:${await create.text()}`);
+    for (const tab of missing) {
+      const headers = TAB_HEADERS[tab];
+      const headerRange = encodeURIComponent(`${tab}!A1:${columnName(headers.length)}1`);
+      const write = await sheetsFetch(env, token, `values/${headerRange}?valueInputOption=RAW`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [headers] }) });
+      if (!write.ok) throw new Error(`SHEETS_CREATE_TABS_HEADER_FAILED:${tab}:${write.status}:${await write.text()}`);
+      recentlyValidatedHeaders.delete(`${env.GOOGLE_SHEET_ID}:${tab}`);
+    }
+  }
+  createdTabsChecked.set(cacheKey, Date.now());
+  return { created: missing as string[] };
 }
 
 export async function readTab(env: RuntimeEnv, tab: SheetTab, options: { ensureHeaders?: boolean } = {}) {
@@ -397,6 +441,23 @@ export function sheetsUnavailable(error: unknown) {
   const detail = error instanceof Error ? error.message : 'Google Sheets persistence unavailable.';
   const status = detail.includes('429') || detail.includes('RATE_LIMIT') || detail.includes('RESOURCE_EXHAUSTED') ? 429 : 503;
   return json({ ok: false, error: detail, retry_hint: status === 429 ? 'Google Sheets quota is temporarily exhausted. Wait about 60 seconds before retrying.' : undefined }, { status });
+}
+
+/**
+ * Who the master network sheet is shared with, read from Google Drive with a read-only metadata
+ * scope, so "who can see it" on the Forms and Give and Take screens is a checked fact.
+ */
+export async function readSheetSharing(env: RuntimeEnv) {
+  assertSheetsConfigured(env);
+  const now = Math.floor(Date.now() / 1000);
+  const jwt = await signGoogleServiceAccountJwt({ iss: env.GOOGLE_SERVICE_ACCOUNT_EMAIL, scope: 'https://www.googleapis.com/auth/drive.metadata.readonly', aud: 'https://oauth2.googleapis.com/token', exp: now + 600, iat: now }, env.GOOGLE_PRIVATE_KEY);
+  const tokenResponse = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ grant_type: 'urn:ietf:params:oauth:grant-type:jwt-bearer', assertion: jwt }) });
+  if (!tokenResponse.ok) throw new Error(`DRIVE_TOKEN_FAILED:${tokenResponse.status}`);
+  const { access_token: token } = await tokenResponse.json() as { access_token?: string };
+  const response = await fetch(`https://www.googleapis.com/drive/v3/files/${env.GOOGLE_SHEET_ID}/permissions?supportsAllDrives=true&fields=permissions(type,role,emailAddress,domain,displayName)`, { headers: { Authorization: `Bearer ${token}` } });
+  if (!response.ok) throw new Error(`DRIVE_PERMISSIONS_READ_FAILED:${response.status}`);
+  const payload = await response.json() as { permissions?: Array<{ type?: string; role?: string; emailAddress?: string; domain?: string; displayName?: string }> };
+  return (payload.permissions || []).map((p) => ({ type: String(p.type || ''), role: String(p.role || ''), who: String(p.emailAddress || p.domain || (p.type === 'anyone' ? 'Anyone with the link' : p.displayName || '')) }));
 }
 
 async function getServiceAccountToken(env: RuntimeEnv): Promise<string> {
