@@ -17,7 +17,7 @@
     "postdeploy:smoke": "node scripts/postdeploy-smoke.mjs",
     "preview": "vite preview",
     "sheets:maintain": "node scripts/sheets/maintain-google-sheet.mjs",
-    "test:domain": "node tests/domain/workflows.mjs && node tests/domain/model-plan.mjs",
+    "test:domain": "node tests/domain/workflows.mjs && node tests/domain/model-plan.mjs && node tests/domain/claude-cap-ledger.mjs",
     "test:e2e": "playwright test",
     "test:e2e:coverage-required": "playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/provider-failure-auth-mobile-edge.spec.ts tests/e2e/public-event-and-pitchlab.spec.ts --trace on --workers=1",
     "test:e2e:live": "playwright test tests/e2e/network-os.live.spec.ts --trace on --workers=1",

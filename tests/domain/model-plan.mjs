@@ -19,9 +19,13 @@ assert.deepEqual({ ...MODEL_PLAN }, PLAN, 'modelPlan.ts drifted from the model p
 
 const sent = [];
 let reply = () => new Response(JSON.stringify({ content: [{ type: 'text', text: JSON.stringify({ subject: 'S', body: 'B', ask_first_subject: 'AS', ask_first_body: 'AB', ranked: [{ candidate_id: 'c1' }], name: 'Test Person' }) }] }), { status: 200 });
-globalThis.fetch = async (url, init) => { sent.push({ url: String(url), body: JSON.parse(init.body) }); return reply(); };
+// The Boss OS cap ledger answers "allowed" and takes spend here; claude-cap-ledger.mjs proves its refusals.
+globalThis.fetch = async (url, init = {}) => {
+  if (String(url).startsWith('https://boss.sequoiataylor.com/')) return new Response(JSON.stringify({ ok: true, data: { allow: true } }), { status: String(url).endsWith('/spend') ? 201 : 200 });
+  sent.push({ url: String(url), body: JSON.parse(init.body) }); return reply();
+};
 // A stale override, as the production secret may still hold: it must be ignored.
-const env = { ANTHROPIC_API_KEY: 'test-key', AI_PROVIDER: 'anthropic', ANTHROPIC_MODEL: 'claude-3-5-haiku-latest', ANTHROPIC_VISION_MODEL: 'claude-3-5-sonnet-latest' };
+const env = { ANTHROPIC_API_KEY: 'test-key', AI_PROVIDER: 'anthropic', BOSS_LEDGER_TOKEN: 'test-ledger-token', ANTHROPIC_MODEL: 'claude-3-5-haiku-latest', ANTHROPIC_VISION_MODEL: 'claude-3-5-sonnet-latest' };
 
 const calls = {
   createRelationshipSuggestion: [PLAN.reading, () => ai.createRelationshipSuggestion(env, { rawText: 'Met at TEST event', sourceEntityType: 'contact', sourceEntityId: 'c1', requestedBy: 'test' })],
@@ -48,7 +52,7 @@ await assert.rejects(ai.createThankYouDraft({ AI_PROVIDER: 'anthropic' }, { reci
 
 // No other file may name a Claude model or read a model env override.
 const offenders = [];
-const walk = (d) => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.(ts|tsx|mjs|js)$/.test(f) && !p.endsWith(path.join('_shared', 'modelPlan.ts')) && /claude-[a-z0-9]|ANTHROPIC_(VISION_)?MODEL/.test(readFileSync(p, 'utf8'))) offenders.push(p); } };
+const walk = (d) => { for (const f of readdirSync(d)) { const p = path.join(d, f); if (statSync(p).isDirectory()) walk(p); else if (/\.(ts|tsx|mjs|js)$/.test(f) && !p.endsWith(path.join('_shared', 'modelPlan.ts')) && /claude-(?!api\b)[a-z0-9]|ANTHROPIC_(VISION_)?MODEL/.test(readFileSync(p, 'utf8'))) offenders.push(p); } };
 for (const root of ['functions', 'src', 'workers']) walk(root);
 assert.deepEqual(offenders, [], `model ids outside modelPlan.ts: ${offenders.join(', ')}`);
 console.log(`model-plan: ${Object.keys(calls).length} Claude calls on plan ids, no temperature, fail closed on 404/network/no key`);
