@@ -46,9 +46,9 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     });
     await append(env, 'intake_queue', intakeRow({
       intakeId, now, source: 'give_and_take', captureType: read.kind === 'ask' ? 'give_take_ask' : 'give_take_offer',
-      subject: read.kind === 'ask' ? 'Give and Take: a new ask (review it in Give and Take)' : 'Give and Take: an offer to help (private; review it in Give and Take)',
+      subject: read.kind === 'ask' ? 'Give & Take: a new ask (review it in Give & Take)' : 'Give & Take: an offer to help (private; review it in Give & Take)',
       trigger: `give_and_take:${read.kind}`, name: read.name, email: read.email, test, newsletter,
-      lines: [read.kind === 'ask' ? 'Give and Take ask' : `Give and Take offer on ask ${read.ask_public_id}`, `Name: ${read.name}`, `Email: ${read.email}`, read.help_kind ? `Kind of help: ${read.help_kind}` : '', `Words: ${read.words}`].filter(Boolean)
+      lines: [read.kind === 'ask' ? 'Give & Take ask' : `Give & Take offer on ask ${read.ask_public_id}`, `Name: ${read.name}`, `Email: ${read.email}`, read.help_kind ? `Kind of help: ${read.help_kind}` : '', `Words: ${read.words}`].filter(Boolean)
     }));
     return json({ ok: true, id });
   } catch (error) {

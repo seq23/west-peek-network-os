@@ -17,14 +17,14 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     await prepare(env);
     const all = await rows(env, 'give_take');
     const ask = findRow(all, 'gt_id', s(body.gt_id));
-    if (!ask || s(ask.record.kind) !== 'ask') return json({ ok: false, error: 'That ask no longer exists. Reload Give and Take.' }, { status: 404 });
+    if (!ask || s(ask.record.kind) !== 'ask') return json({ ok: false, error: 'That ask no longer exists. Reload Give & Take.' }, { status: 404 });
     if (s(body.expected_updated_at) && s(body.expected_updated_at) !== s(ask.record.updated_at)) return json({ ok: false, error: 'Someone else changed this ask since you opened it. Reload, then decide again.', error_code: 'STALE_ASK' }, { status: 409 });
     const offers = all.filter((r) => s(r.record.kind) === 'offer');
     const decided = reviewGiveTake(ask.record, offers.map((r) => r.record), body, user.email, new Date().toISOString());
     if (!decided.ok) return json({ ok: false, error: decided.error }, { status: 400 });
     if (decided.offer) {
       const offerRow = findRow(offers, 'gt_id', s(decided.offer.gt_id));
-      if (!offerRow) return json({ ok: false, error: 'That offer no longer exists. Reload Give and Take.' }, { status: 404 });
+      if (!offerRow) return json({ ok: false, error: 'That offer no longer exists. Reload Give & Take.' }, { status: 404 });
       await update(env, 'give_take', offerRow, decided.offer);
     }
     if (decided.ask !== ask.record) await update(env, 'give_take', ask, decided.ask);

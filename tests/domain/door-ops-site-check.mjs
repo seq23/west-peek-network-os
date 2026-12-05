@@ -32,7 +32,7 @@ function reported(label, file, wants, refuse = []) {
   if (!ok) failed += 1;
   console.log(`${ok ? 'PASS' : 'FAIL'} ${label}${ok ? '' : ` — report was: ${JSON.stringify(text.slice(0, 400))}`}`);
 }
-const okFile = join(dir, 'ok.md');
+const okFile = join(dir, 'nested', 'out', 'ok.md');
 run('report: count', { STUB_SITE_COUNT: '1' }, ['--site', 'https://stub.example', '--report', okFile], 0, 'DOOR_OPS OK member-count');
 run('report: retention proof', {}, ['--report', okFile], 0, 'DOOR_OPS OK retention-proof', 'retention-proof');
 const targets = JSON.stringify([{ email: 'sample.test@example.com', from: '2026-11-28', to: '2026-11-30' }, { name: 'Sample Member', from: '2026-01-01', to: '2026-01-02' }]);

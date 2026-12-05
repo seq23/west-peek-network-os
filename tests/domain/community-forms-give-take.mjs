@@ -29,7 +29,7 @@ const HEAD = Object.fromEntries(Object.entries((await import('../../_sheets_sche
 let worlds = 0;
 function freshWorld() {
   // A sheet that predates Forms and Give and Take: it has contacts and intake_queue, not the new tabs.
-  const google = fakeGoogle({ contacts: [HEAD.contacts, HEAD.contacts.map((h) => h === 'contact_id' ? 'contact_1' : h === 'email' ? 'existing@example.com' : h === 'full_name' ? 'Existing Person' : '')], intake_queue: [HEAD.intake_queue] });
+  const google = fakeGoogle({ contacts: [HEAD.contacts, HEAD.contacts.map((h) => h === 'contact_id' ? 'contact_1' : h === 'email' ? 'existing@example.com' : h === 'full_name' ? 'Existing Person' : '')], intake_queue: [HEAD.intake_queue], provider_replay_guard: [HEAD.provider_replay_guard] });
   globalThis.fetch = google.fetch;
   const env = { WP_NETWORK_OS_INTAKE_SECRET: SECRET, APP_SESSION_SECRET: SESSION, ADMIN_EMAIL_ALLOWLIST: 'scooter@westpeek.ventures,sequoia@westpeek.ventures,info@westpeek.ventures', GOOGLE_SHEET_ID: `sheet_test_${++worlds}`, GOOGLE_SERVICE_ACCOUNT_EMAIL: 'sa@test.iam.gserviceaccount.com', GOOGLE_PRIVATE_KEY: KEY };
   return { google, env, app: makeApp(fns, env) };
@@ -383,9 +383,10 @@ let ask;
   eq([count.status, count.data.count], [200, 5], 'the member count is the real network list: one per address, no test, archived or proof rows');
   ok(!/@|Scooter|Jade/.test(count.text), 'the count door returns a number only, never a name or an address');
   eq((await call('GET', '/api/intake/member-count', undefined, { secret: false })).status, 401, 'the count door needs the shared secret');
-  world.google.state.tabs.contacts.push(contact({ contact_id: 'c_new', full_name: 'New Joiner', email: 'new@example.com' }));
-  world.env.GOOGLE_SHEET_ID = `${world.env.GOOGLE_SHEET_ID}_b`; world.app = makeApp(fns, world.env);
-  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'a new member raises the count');
+  // A real homepage join clears the 60s member-count cache immediately on the same sheet id.
+  const joined = await call('POST', '/api/intake/site-form', { submission_id: 'join_live_count_1', host: 'joinwestpeek.com', form: 'community_join_home', name: 'New Joiner', email: 'new@example.com', role: 'Student', college: 'Morehouse College', city: 'Atlanta' });
+  eq([joined.status, joined.data.result], [200, 'created'], 'a homepage join creates a new member');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'a new homepage sign-up raises the live member count immediately without waiting for the 60s cache');
   const emptyList = await makeApp(fns, { ...world.env, GOOGLE_SHEET_ID: 'sheet_empty_list' });
   const savedContacts = world.google.state.tabs.contacts.splice(1);
   const empty = await emptyList(new Request('https://network.joinwestpeek.com/api/intake/member-count', { headers: { 'x-wp-network-os-intake-secret': SECRET } }));
@@ -422,8 +423,12 @@ let ask;
   eq((await call('POST', '/api/intake/test-entries', { targets: [{ name: 'scooter', from: '2026-11-01T00:00:00Z', to: '2026-11-30T00:00:00Z' }] })).status, 400, 'a window over 14 days is refused');
   eq((await call('POST', '/api/intake/test-entries', { targets: [{ name: 'al', from: sat, to: sun }] })).status, 400, 'a name under 3 letters is refused');
   eq((await call('POST', '/api/intake/test-entries', { targets }, { secret: false })).status, 401, 'the clear door needs the shared secret');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'warm the member-count cache before clearing test contacts');
   const done = await call('POST', '/api/intake/test-entries', { targets, include_flagged_test: true, apply: true, confirm: 'DELETE TEST ENTRIES' });
   ok(done.status === 200 && done.data.verified_gone === true, 'after deleting, a fresh read finds none of them');
+  const callsBeforeRecount = world.google.state.calls.length;
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'clearing test contacts clears the member-count cache too');
+  ok(world.google.state.calls.length > callsBeforeRecount, 'the count re-read the sheet after test-entry clearing rather than serving a stale cache entry');
   const left = rowsOf('contacts').map((r) => r.contact_id);
   ok(!left.includes('c_scooter_test') && !left.includes('c_jade_1') && !left.includes('c_jade_2'), 'his TEST sign-up and the Test Company rows are out of the network list');
   ok(['c_scooter_real', 'c_jade_untagged', 'c_other', 'contact_1'].every((id) => left.includes(id)), 'every real contact is still there');
@@ -454,6 +459,7 @@ let ask;
   const tabsBefore = JSON.stringify(world.google.state.tabs);
   eq(before.status, 200, 'after a whole fake-entry run, the check passes');
   ok(before.data.ok === true && before.data.checks.length === 10 && before.data.checks.every((c) => c.pass), `all ten checks pass: ${JSON.stringify(before.data.checks.filter((c) => !c.pass))}`);
+  ok(before.data.checks.some((c) => c.check.includes('Give & Take')) && rowsOf('intake_queue').some((r) => r.email_subject.includes('Give & Take')), 'Give & Take uses the ampersand in review-queue subjects and fake-entry results');
   eq(JSON.stringify(world.google.state.tabs), tabsBefore, 'the check is read only: the sheet is unchanged');
   ok(!/@westpeek\.ventures|TEST Asker|TEST Giver|TEST Fake Entry/.test(before.text), 'the results carry no name and no address');
   eq((await call('GET', '/api/intake/fake-entry-check', undefined, { secret: false })).status, 401, 'the check door needs the shared secret');

@@ -22,7 +22,8 @@
  * 1 Dec ask: "send me the results"). A failure is written there too, as NOT CLEAN, never left out.
  */
 import { randomBytes } from 'node:crypto';
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync } from 'node:fs';
+import { dirname } from 'node:path';
 
 const publicFetch = globalThis.fetch; // kept before --env local swaps in its fake Google fetch
 
@@ -35,6 +36,7 @@ const reportPath = arg('report');
 const TITLES = { 'member-count': 'Members in the network list', 'clear-test-entries': 'Clearing your named test entries', 'retention-proof': 'The 24-month and 12-month deletions', 'fake-entry-check': 'The end-to-end run with TEST entries' };
 function report(lines) {
   if (!reportPath) return;
+  mkdirSync(dirname(reportPath), { recursive: true });
   const when = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';
   appendFileSync(reportPath, `## ${TITLES[command]} (${envName}, ${when})\n${lines.map((l) => `- ${l}`).join('\n')}\n\n`);
 }

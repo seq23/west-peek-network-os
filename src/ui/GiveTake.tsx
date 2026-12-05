@@ -23,7 +23,7 @@ export function GiveTakePage() {
       const r = await listGiveTake();
       setAsks(r.asks); setReviewers(r.reviewers); setMe(r.me); setRetention(r.retention); setError('');
       if (message) setStatus(message);
-    } catch (e) { setError(e instanceof Error ? e.message : 'Give and Take could not load.'); }
+    } catch (e) { setError(e instanceof Error ? e.message : 'Give & Take could not load.'); }
   }
   useEffect(() => { void load(); }, []);
 
@@ -39,10 +39,10 @@ export function GiveTakePage() {
   }
 
   return <>
-    <Header eyebrow="Give and Take" title="Asks and offers from joinwestpeek.com" subtitle="Every ask waits here until a person approves it. Only the approved words appear on the site, never a name. Offers stay private here." />
+    <Header eyebrow="Give & Take" title="Asks and offers from joinwestpeek.com" subtitle="Every ask waits here until a person approves it. Only the approved words appear on the site, never a name. Offers stay private here." />
     {status && <div className="notice" role="status" aria-live="polite" style={{ marginBottom: 16 }}>{status}</div>}
     {error && <div className="notice error-notice" role="alert" style={{ marginBottom: 16 }}>{error} <button className="btn" type="button" onClick={() => void load()}>Try again</button></div>}
-    <section className="card first-run" aria-label="How Give and Take works">
+    <section className="card first-run" aria-label="How Give & Take works">
       <h2>How this works</h2>
       <ol className="clean-list numbered">
         <li>A new ask is <strong>Waiting</strong> and appears nowhere. Check it is business only, edit the public wording if needed, then <strong>Approve</strong> or <strong>Decline</strong>.</li>

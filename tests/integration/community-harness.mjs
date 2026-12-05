@@ -49,6 +49,7 @@ export async function loadFunctions() {
       'POST /api/intake/give-take': (await load('functions/api/intake/give-take/index.mjs')).onRequestPost,
       'GET /api/intake/give-take/board': (await load('functions/api/intake/give-take/board.mjs')).onRequestGet,
       'GET /api/intake/member-count': (await load('functions/api/intake/member-count.mjs')).onRequestGet,
+      'POST /api/intake/site-form': (await load('functions/api/intake/site-form.mjs')).onRequestPost,
       'POST /api/intake/test-entries': (await load('functions/api/intake/test-entries.mjs')).onRequestPost,
       'POST /api/intake/retention-proof': (await load('functions/api/intake/retention-proof.mjs')).onRequestPost,
       'GET /api/intake/fake-entry-check': (await load('functions/api/intake/fake-entry-check.mjs')).onRequestGet,

@@ -16,6 +16,7 @@
  */
 import { matchNamedTestEntries, parseTestTargets, type TestMatch } from '../../_shared/community';
 import { deleteRecords, doorGate, json, prepare, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { clearMemberCountCache } from '../../_shared/memberCountCache';
 
 export const CONFIRM_WORDS = 'DELETE TEST ENTRIES';
 
@@ -46,6 +47,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
       contactIds: ids(clear, 'contacts'), intakeIds: ids(clear, 'intake_queue'),
       responseIds: ids(clear, 'form_responses'), gtIds: ids(clear, 'give_take')
     });
+    if (deleted.contacts) clearMemberCountCache(env.GOOGLE_SHEET_ID);
     const after = await readAll(env);
     const still = clear.filter((m) => {
       const key = { contacts: 'contact_id', intake_queue: 'intake_id', form_responses: 'response_id', give_take: 'gt_id' }[m.tab];

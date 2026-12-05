@@ -52,7 +52,7 @@ if (deployed) {
 }
 
 const preview = await startLocalPreview();
-const browser = await chromium.launch();
+const browser = await chromium.launch().catch(() => chromium.launch({ channel: 'chrome' }));
 try {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
   const page = await context.newPage();
@@ -100,20 +100,21 @@ try {
   step(await page.getByRole('cell', { name: 'Friday' }).isVisible(), 'Forms: See answers shows the TEST answer');
 
   await get(`${preview.url}/api/intake/give-take`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-wp-network-os-intake-secret': preview.secret }, body: JSON.stringify({ submission_id: `gt_${Date.now()}`, kind: 'ask', name: 'TEST Asker', email: 'test-asker@example.com', words: 'TEST: looking for a warm intro to a logistics operator in Memphis.', help_kind: 'Introduction', test: true }) });
-  await openMenu('Give and Take');
+  await openMenu('Give & Take');
+  step(await page.locator('main .eyebrow', { hasText: /^Give & Take$/ }).isVisible(), 'Give & Take: heading uses the ampersand');
   await page.getByRole('heading', { name: /TEST: looking for a warm intro/ }).waitFor();
-  step(await page.getByText('Waiting', { exact: true }).first().isVisible(), 'Give and Take: the TEST ask shows as Waiting');
-  step(await page.getByRole('button', { name: 'Approve', exact: true }).isDisabled(), 'Give and Take: Approve waits for the business-only check');
+  step(await page.getByText('Waiting', { exact: true }).first().isVisible(), 'Give & Take: the TEST ask shows as Waiting');
+  step(await page.getByRole('button', { name: 'Approve', exact: true }).isDisabled(), 'Give & Take: Approve waits for the business-only check');
   await page.getByLabel(/Business only, with no personal details/).check();
   page.once('dialog', (d) => d.accept());
   await page.getByRole('button', { name: 'Approve', exact: true }).click();
   await page.getByText('Approved. It shows on the board').waitFor();
   await page.reload();
-  await openMenu('Give and Take');
+  await openMenu('Give & Take');
   await page.getByRole('button', { name: /^Approved \(1\)$/ }).click();
-  step(await page.getByRole('heading', { name: /TEST: looking for a warm intro/ }).isVisible(), 'Give and Take: after a reload the ask is still Approved');
+  step(await page.getByRole('heading', { name: /TEST: looking for a warm intro/ }).isVisible(), 'Give & Take: after a reload the ask is still Approved');
   const board = await (await get(`${preview.url}/api/intake/give-take/board`, { headers: { 'x-wp-network-os-intake-secret': preview.secret } })).text();
-  step(board.includes('warm intro') && !board.includes('TEST Asker') && !board.includes('test-asker@'), 'Give and Take: the board door carries the words and no name (TEST shown because this is a preview)');
+  step(board.includes('warm intro') && !board.includes('TEST Asker') && !board.includes('test-asker@'), 'Give & Take: the board door carries the words and no name (TEST shown because this is a preview)');
   // Scooter, 1 Dec 2026: the Join button's real number. The built app's sheet is the local fake, so
   // this proves the door counts the list and answers a number only.
   const countRes = await get(`${preview.url}/api/intake/member-count`, { headers: { 'x-wp-network-os-intake-secret': preview.secret } });

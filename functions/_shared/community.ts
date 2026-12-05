@@ -583,7 +583,7 @@ export function fakeEntryChecks(tabs: { forms: Row[]; form_responses: Row[]; giv
 
   add('saving: the TEST form answers are saved in Forms', answers.length >= 2,
     `${count(answers.length, 'TEST answer')} saved since ${sinceIso.slice(0, 10)} (the run sends two: box ticked and box left unticked)`);
-  add('saving: the TEST asks and the TEST offer are saved in Give and Take', asks.length >= 2 && offers.length >= 1,
+  add('saving: the TEST asks and the TEST offer are saved in Give & Take', asks.length >= 2 && offers.length >= 1,
     `${count(asks.length, 'TEST ask')} and ${count(offers.length, 'TEST offer')} saved (the run sends two asks and one offer)`);
   const unqueued = [...answers, ...gt].filter((r) => !queued.has(s(r.intake_id)));
   add('review queue: every TEST answer, ask and offer is waiting in the Intake Queue', answers.length + gt.length > 0 && unqueued.length === 0,

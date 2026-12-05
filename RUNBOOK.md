@@ -53,7 +53,7 @@ sheet app".
   tab a caller's data lands on. Code, tests, validators, docs: decide and record in the PR.
 
 ## Forms and Give and Take (Scooter, 28 Nov 2026)
-- Two left-menu screens: **Forms** (`src/ui/Forms.tsx`) and **Give and Take** (`src/ui/GiveTake.tsx`), over the
+- Two left-menu screens: **Forms** (`src/ui/Forms.tsx`) and **Give & Take** (`src/ui/GiveTake.tsx`), over the
   sheet tabs `forms`, `form_responses` and `give_take`. Rules live in `functions/_shared/community.ts` (pure),
   I/O in `functions/_shared/communityStore.ts`; screen APIs under `functions/api/forms/`, `functions/api/give-take/`,
   `functions/api/community/` (sign-in required).
@@ -102,7 +102,7 @@ This Network OS's branch previews cannot sign in (its preview environment holds 
 ### Scooter's 1 Dec 2026 asks on this side
 - **Member count** (`GET /api/intake/member-count`, `memberCount` in community.ts): the network list (`contacts`),
   one per address, without archived/merged rows, proof fixtures or test entries (the word "test" in the name,
-  company or address). Kept 60 s per server. `npm run community:member-count -- --env production` prints it; add
+  company or address). Kept 60 s per server and cleared immediately on a new homepage sign-up or test-entry delete. `npm run community:member-count -- --env production` prints it; add
   `--site https://joinwestpeek.com` and it also fails unless the live Join button source shows that number (LAND's live proof).
 - **Clearing his named test entries at the publish** (`POST /api/intake/test-entries`,
   `matchNamedTestEntries`): a target is an exact address or a name, plus a window of at most 14 days. A row is

@@ -45,7 +45,7 @@ export function CommunityHousekeeping({ retention, onChanged }: { retention: Ret
         <h3>How long it is kept</h3>
         <ul className="clean-list">
           <li>Form answers: 24 months after the form closes, then deleted.</li>
-          <li>Give and Take asks and offers: 12 months after the ask is introduced, declined or taken down.</li>
+          <li>Give &amp; Take asks and offers: 12 months after the ask is introduced, declined or taken down.</li>
           <li>"Delete answers" on a form: hidden at once, gone after 30 days unless you undo it.</li>
           <li>A person's contact in the network list stays unless they ask to be removed.</li>
         </ul>
