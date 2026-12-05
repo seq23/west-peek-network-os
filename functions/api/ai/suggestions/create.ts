@@ -1,4 +1,5 @@
 import { createRelationshipSuggestion, type AnthropicEnv } from '../../../_shared/anthropic';
+import { MODEL_PLAN } from '../../../_shared/modelPlan';
 import { requireAuthenticatedUser, type AuthEnv } from '../../../_shared/auth';
 import { json, readJson } from '../../../_shared/json';
 import { appendRecord, sheetsUnavailable, type RuntimeEnv } from '../../../_shared/sheets';
@@ -155,7 +156,7 @@ export async function onRequestPost({ request, env }: Context) {
       approval,
       notification,
       provider: 'anthropic',
-      model: env.ANTHROPIC_MODEL || 'claude-3-5-haiku-latest',
+      model: MODEL_PLAN.reading,
       trace_id: traceId,
       internal_data_trace: trace,
       human_review_required: true,
