@@ -3,6 +3,50 @@ import { MODEL_PLAN } from './modelPlan';
 export interface AnthropicEnv {
   ANTHROPIC_API_KEY?: string;
   AI_PROVIDER?: string;
+  /** Shared secret for the Boss OS Claude API cap ledger (gate + spend). No token, no call. */
+  BOSS_LEDGER_TOKEN?: string;
+}
+
+/**
+ * Every Claude call here is capped by Boss OS's monthly Claude API ledger (the model plan's
+ * claude_api lane: capped, $200/month). Gate first: no token, a refused token, an outage or
+ * an unreadable answer is "refused", never "allowed". After the call its tokens are written
+ * as spend (Boss OS prices them from chains.json). Ids are random, never guessable.
+ */
+export const BOSS_LEDGER_URL = 'https://boss.sequoiataylor.com/api/boss/model-ledger/claude-api';
+const LEDGER_TIMEOUT_MS = 8000;
+
+export class ClaudeCapRefused extends Error {
+  code = 'CLAUDE_CAP_REFUSED';
+  constructor(reason: string) { super(`Claude API cap gate refused: ${reason}`); }
+}
+
+async function ledgerFetch(env: AnthropicEnv, url: string, init: RequestInit = {}): Promise<Response> {
+  return fetch(url, { ...init, signal: AbortSignal.timeout(LEDGER_TIMEOUT_MS), headers: { ...(init.headers || {}), authorization: `Bearer ${env.BOSS_LEDGER_TOKEN}`, accept: 'application/json' } });
+}
+
+export async function claudeCapGate(env: AnthropicEnv): Promise<void> {
+  if (!env.BOSS_LEDGER_TOKEN) throw new ClaudeCapRefused('BOSS_LEDGER_TOKEN is not configured');
+  let res: Response;
+  try { res = await ledgerFetch(env, BOSS_LEDGER_URL); } catch (err) { throw new ClaudeCapRefused(`ledger unreachable (${err instanceof Error ? err.name : 'error'})`); }
+  if (!res.ok) throw new ClaudeCapRefused(`ledger answered HTTP ${res.status}`);
+  const body = (await res.json().catch(() => null)) as { ok?: boolean; data?: { allow?: unknown; line?: unknown } } | null;
+  if (body?.ok !== true || typeof body.data?.allow !== 'boolean') throw new ClaudeCapRefused('ledger answer unreadable');
+  if (body.data.allow !== true) throw new ClaudeCapRefused(String(body.data.line || 'monthly cap reached'));
+}
+
+/** Writes one spend row; one retry; then a named stop in the log (the call already happened). */
+export async function recordClaudeSpend(env: AnthropicEnv, row: { model: string; inTokens: number; outTokens: number; caller: string }): Promise<boolean> {
+  const body = JSON.stringify({ rows: [{ id: crypto.randomUUID(), at: Date.now(), model: row.model, inTokens: row.inTokens, outTokens: row.outTokens, caller: row.caller }] });
+  for (let attempt = 1; attempt <= 2; attempt++) {
+    try {
+      const res = await ledgerFetch(env, `${BOSS_LEDGER_URL}/spend`, { method: 'POST', body, headers: { 'content-type': 'application/json' } });
+      if (res.ok) return true;
+      if (res.status >= 400 && res.status < 500 && res.status !== 429) break;
+    } catch { /* network: retry once */ }
+  }
+  console.error(`NAMED STOP LEDGER_SPEND_UNRECORDED: ${row.model} ${row.inTokens} in / ${row.outTokens} out tokens from ${row.caller} were not written to the Boss OS Claude API ledger`);
+  return false;
 }
 
 export interface RelationshipSuggestionInput {
@@ -189,6 +233,7 @@ export async function createThankYouDraft(env: AnthropicEnv, input: { recipientN
 
 async function callClaudeJson(env: AnthropicEnv, input: { model: string; maxTokens: number; system: string; content: string | Array<Record<string, unknown>> }): Promise<Record<string, unknown>> {
   assertAnthropicConfigured(env);
+  await claudeCapGate(env);
   const response = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: {
@@ -206,7 +251,11 @@ async function callClaudeJson(env: AnthropicEnv, input: { model: string; maxToke
 
   const bodyText = await response.text();
   if (!response.ok) throw new Error(`Anthropic request failed: ${response.status} ${bodyText}`);
-  const payload = JSON.parse(bodyText) as { content?: Array<{ type?: string; text?: string }> };
+  const payload = JSON.parse(bodyText) as { content?: Array<{ type?: string; text?: string }>; usage?: { input_tokens?: number; output_tokens?: number } };
+  // No usage in the answer: count the worst case (whole prompt at ~3 chars a token, full max_tokens out), never zero.
+  const inTokens = Number.isInteger(payload.usage?.input_tokens) ? payload.usage!.input_tokens! : Math.ceil(JSON.stringify(input.content).length / 3) + Math.ceil(input.system.length / 3);
+  const outTokens = Number.isInteger(payload.usage?.output_tokens) ? payload.usage!.output_tokens! : input.maxTokens;
+  await recordClaudeSpend(env, { model: input.model, inTokens, outTokens, caller: 'network-os' });
   const text = payload.content?.find((item) => item.type === 'text' && item.text)?.text || '';
   if (!text) throw new Error('Anthropic response did not include text content.');
   return parseJsonObject(text);
