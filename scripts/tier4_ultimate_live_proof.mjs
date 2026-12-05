@@ -15,7 +15,7 @@ function loadSelectedLocalEnv() {
   const envPath = path.join(root, '.env.local');
   if (!fs.existsSync(envPath)) return [];
   const loaded = [];
-  const selected = new Set(['PITCH_LAB_SHARED_SECRET', 'ANTHROPIC_API_KEY', 'ANTHROPIC_MODEL', 'AI_PROVIDER']);
+  const selected = new Set(['PITCH_LAB_SHARED_SECRET', 'ANTHROPIC_API_KEY', 'AI_PROVIDER']);
   for (const rawLine of fs.readFileSync(envPath, 'utf8').split(/\r?\n/)) {
     const line = rawLine.trim();
     if (!line || line.startsWith('#')) continue;

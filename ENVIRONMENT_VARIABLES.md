@@ -18,7 +18,6 @@ Required production runtime variables include:
 - `GOOGLE_CLOUD_PROJECT_ID`
 - `TOKEN_ENCRYPTION_SECRET`
 - `ANTHROPIC_API_KEY`
-- `ANTHROPIC_MODEL`
 - `AI_PROVIDER`
 - `APP_BASE_URL`
 - `PITCH_LAB_SHARED_SECRET`
@@ -27,7 +26,6 @@ Required production runtime variables include:
 Optional provider variables include:
 
 - `GOOGLE_SPEECH_LOCATION`
-- `ANTHROPIC_VISION_MODEL`
 - `GMAIL_TRIGGER_PHRASE`
 - `ACCEPTED_TRIGGER_ALIASES`
 - `PITCH_LAB_ALLOWED_ORIGIN`
@@ -56,7 +54,7 @@ reserved runtime name. `/api/health` reports the door's readiness under
 `siteFormIntake`, because the calling sites deliberately still answer the
 visitor `ok:true` when only the email succeeded.
 
-`ANTHROPIC_MODEL` and `ANTHROPIC_VISION_MODEL` must be synchronized to Cloudflare with the other production runtime values. Omitting `ANTHROPIC_MODEL` causes production to use the code fallback, which may become unavailable even when `.env.local` contains a valid model.
+Claude model ids are not environment values. They live in `functions/_shared/modelPlan.ts`, taken from the Boss OS model plan (`src/shared/models/chains.json`). Any `ANTHROPIC_MODEL` or `ANTHROPIC_VISION_MODEL` still set on Cloudflare is ignored.
 
 ## Google private key formats
 
