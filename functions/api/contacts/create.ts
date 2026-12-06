@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser, type AuthEnv } from '../../_shared/auth';
 import { json, readJson } from '../../_shared/json';
+import { clearMemberCountCache } from '../../_shared/memberCountCache';
 import { appendRecord, readTab, sheetsUnavailable, type RuntimeEnv } from '../../_shared/sheets';
 
 type Context = { request: Request; env: RuntimeEnv & AuthEnv };
@@ -42,6 +43,7 @@ export async function onRequestPost({ request, env }: Context) {
     const duplicate = rows.find((row: Record<string, unknown>) => String(row.email || '').trim().toLowerCase() === contact.email.trim().toLowerCase() && contact.email);
     if (duplicate) return json({ ok: false, error: 'This person may already be in the West Peek Network.', duplicate }, { status: 409 });
     await appendRecord(env, 'contacts', contact);
+    clearMemberCountCache(env.GOOGLE_SHEET_ID);
   } catch (error) {
     return sheetsUnavailable(error);
   }

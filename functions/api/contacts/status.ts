@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser, type AuthEnv } from '../../_shared/auth';
 import { json, readJson } from '../../_shared/json';
+import { clearMemberCountCache } from '../../_shared/memberCountCache';
 import { appendRecord, readTab, sheetsUnavailable, TAB_HEADERS, type RuntimeEnv } from '../../_shared/sheets';
 import { projectKnownFields } from '../../_shared/recordProjection';
 import { latestRecord } from '../../_shared/records';
@@ -29,6 +30,7 @@ export async function onRequestPost({ request, env }: Context) {
       tags: String(current.tags || '')
     }, TAB_HEADERS.contacts);
     await appendRecord(env, 'contacts', next);
+    clearMemberCountCache(env.GOOGLE_SHEET_ID);
     return json({ ok: true, contact: next, lifecycle_reason: String(body.reason || ''), persistence: 'google_sheets_append_only' });
   } catch (error) {
     return sheetsUnavailable(error);

@@ -408,27 +408,46 @@ export const INACTIVE_CONTACT_STATUSES = ['archived', 'merged', 'deleted', 'remo
 
 /**
  * One person in the network list the Join button counts: a real row (an id, and a name or an
- * address), not archived or merged, not a proof fixture, and not a test entry ("Test Company",
- * "TEST" in the name, a test@ address).
+ * address), not archived or merged, not a proof fixture (active or cleaned), and not a test entry
+ * ("Test Company", "TEST" in the name, a test@ address).
  */
 export function isCountedMember(row: Row) {
   if (!s(row.contact_id)) return false;
   if (!s(row.email) && !s(row.full_name)) return false;
   if (INACTIVE_CONTACT_STATUSES.includes(lower(row.status))) return false;
-  if (truthy(row.proof_fixture)) return false;
+  if (truthy(row.proof_fixture) || lower(row.proof_status) === 'proof_cleaned') return false;
   if (hasTestMarker(row.full_name, row.company, row.email)) return false;
   return true;
 }
 
 /**
+ * Latest physical row per id (matching functions/api/sheets/snapshot.ts), because `contacts` and
+ * `intake_queue` are append-only ledgers: archiving a contact appends a newer `archived` row while
+ * the older `active` row stays in the sheet.
+ */
+export function latestById(rows: Row[], idKey: string): Row[] {
+  const byId = new Map<string, { stamp: number; row: Row }>();
+  for (const row of rows) {
+    const id = s(row[idKey]);
+    if (!id) continue;
+    const parsed = Date.parse(s(row.updated_at) || s(row.created_at));
+    const stamp = Number.isFinite(parsed) ? parsed : 0;
+    const current = byId.get(id);
+    if (!current || stamp >= current.stamp) byId.set(id, { stamp, row });
+  }
+  return Array.from(byId.values(), (entry) => entry.row);
+}
+
+/**
  * "Join the other X community members ... Use the real number." The people in the network list:
- * one per email address (two rows for one address are one person), plus each counted row that has
- * no address. Never a name or an address leaves this function, only the number.
+ * latest state per contact_id (so an append-only archive is not still counted via its older active
+ * row, and an updated email-less contact is not counted twice), one per email address, plus each
+ * counted row that has no address. Never a name or an address leaves this function, only the number.
  */
 export function memberCount(contacts: Row[]) {
   const emails = new Set<string>();
   let withoutEmail = 0;
-  for (const row of contacts) {
+  for (const row of latestById(contacts, 'contact_id')) {
     if (!isCountedMember(row)) continue;
     const email = lower(row.email);
     if (email) emails.add(email); else withoutEmail += 1;
@@ -495,14 +514,15 @@ export function maskEmail(email: string) {
 }
 
 export function matchNamedTestEntries(tabs: TabRows, targets: TestTarget[], options: { includeFlagged?: boolean } = {}) {
-  const clear: TestMatch[] = [];
-  const kept: TestKept[] = [];
+  const clearByKey = new Map<string, TestMatch>();
+  const keptByKey = new Map<string, TestKept>();
   for (const tab of Object.keys(SHAPES) as Array<keyof TabRows>) {
     for (const row of tabs[tab] || []) {
       const shape = SHAPES[tab](row);
       if (!shape.id) continue;
+      const key = `${tab}:${shape.id}`;
       const report = { tab, id: shape.id, created_at: s(row.created_at), name: s(row.full_name || row.name || row.parsed_name).slice(0, 60), email: maskEmail(shape.emails.find(Boolean) || '') };
-      if (options.includeFlagged && shape.flagged && (tab === 'form_responses' || tab === 'give_take')) { clear.push(report); continue; }
+      if (options.includeFlagged && shape.flagged && (tab === 'form_responses' || tab === 'give_take')) { clearByKey.set(key, report); keptByKey.delete(key); continue; }
       const created = Date.parse(s(row.created_at));
       const updated = Date.parse(s(row.updated_at));
       const isPerson = (t: TestTarget) => (t.email && shape.emails.includes(t.email)) || (!t.email && t.name && shape.name.includes(t.name));
@@ -511,15 +531,16 @@ export function matchNamedTestEntries(tabs: TabRows, targets: TestTarget[], opti
       if (!people.length) continue;
       const made = people.find((t) => inWindow(t, created));
       if (!made) {
-        if (people.some((t) => inWindow(t, updated))) kept.push({ ...report, why: 'made before the test days; a test may have updated it, so it is a real record and is kept' });
+        if (people.some((t) => inWindow(t, updated)) && !clearByKey.has(key)) keptByKey.set(key, { ...report, why: 'made before the test days; a test may have updated it, so it is a real record and is kept' });
         continue;
       }
-      if (!(shape.flagged || hasTestMarker(...shape.markers))) { kept.push({ ...report, why: 'that person on the test days, but nothing marks it as a test, so it is kept' }); continue; }
-      if (!shape.madeBySiteForm) { kept.push({ ...report, why: 'a network-list row not made by a website form, so it is kept' }); continue; }
-      clear.push(report);
+      if (!(shape.flagged || hasTestMarker(...shape.markers))) { if (!clearByKey.has(key)) keptByKey.set(key, { ...report, why: 'that person on the test days, but nothing marks it as a test, so it is kept' }); continue; }
+      if (!shape.madeBySiteForm) { if (!clearByKey.has(key)) keptByKey.set(key, { ...report, why: 'a network-list row not made by a website form, so it is kept' }); continue; }
+      clearByKey.set(key, report);
+      keptByKey.delete(key);
     }
   }
-  return { clear, kept };
+  return { clear: Array.from(clearByKey.values()), kept: Array.from(keptByKey.values()) };
 }
 
 // ------------------------------------------- proving the 24- and 12-month deletions on the live sheet

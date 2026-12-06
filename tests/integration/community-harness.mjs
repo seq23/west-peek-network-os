@@ -64,6 +64,9 @@ export async function loadFunctions() {
       'GET /api/give-take/export': (await load('functions/api/give-take/export.mjs')).onRequestGet,
       'GET /api/community/admin': (await load('functions/api/community/admin.mjs')).onRequestGet,
       'POST /api/community/admin': (await load('functions/api/community/admin.mjs')).onRequestPost,
+      'POST /api/contacts/create': (await load('functions/api/contacts/create.mjs')).onRequestPost,
+      'POST /api/contacts/status': (await load('functions/api/contacts/status.mjs')).onRequestPost,
+      'POST /api/intake/review': (await load('functions/api/intake/review.mjs')).onRequestPost,
       'GET /api/session': (await load('functions/api/session.mjs')).onRequest
     }
   };

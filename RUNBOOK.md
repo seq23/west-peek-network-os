@@ -101,8 +101,9 @@ This Network OS's branch previews cannot sign in (its preview environment holds 
 
 ### Scooter's 1 Dec 2026 asks on this side
 - **Member count** (`GET /api/intake/member-count`, `memberCount` in community.ts): the network list (`contacts`),
-  one per address, without archived/merged rows, proof fixtures or test entries (the word "test" in the name,
-  company or address). Kept 60 s per server and cleared immediately on a new homepage sign-up or test-entry delete. `npm run community:member-count -- --env production` prints it; add
+  latest state per `contact_id`, one per address, without archived/merged rows, active/cleaned proof fixtures or
+  test entries (the word "test" in the name, company or address). Kept 60 s per server and cleared immediately on a
+  new homepage sign-up, test-entry delete, or Network OS contact create/archive/restore/intake conversion. `npm run community:member-count -- --env production` prints it; add
   `--site https://joinwestpeek.com` and it also fails unless the live Join button source shows that number (LAND's live proof).
 - **Clearing his named test entries at the publish** (`POST /api/intake/test-entries`,
   `matchNamedTestEntries`): a target is an exact address or a name, plus a window of at most 14 days. A row is

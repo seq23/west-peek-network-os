@@ -1,7 +1,8 @@
 /**
  * Short-lived per-sheet member-count cache shared between GET /api/intake/member-count and the
- * doors that add or remove contacts (site-form.ts, test-entries.ts), so a new homepage sign-up or
- * test-entry clear updates the count immediately on the same isolate instead of waiting 60 seconds.
+ * routes that add, archive, restore or delete contacts (site-form.ts, test-entries.ts,
+ * contacts/create.ts, contacts/status.ts, intake/review.ts), so any membership change updates the
+ * count immediately on the same isolate instead of waiting 60 seconds.
  */
 const TTL_MS = 60_000;
 const cache = new Map<string, { at: number; count: number }>();

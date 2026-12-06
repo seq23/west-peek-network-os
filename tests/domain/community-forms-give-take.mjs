@@ -375,18 +375,36 @@ let ask;
     contact({ contact_id: 'c_other', full_name: 'Other Member', email: 'Other@Example.com', created_at: '2026-01-01T00:00:00.000Z' }),
     contact({ contact_id: 'c_other_dupe', full_name: 'Other Member', email: 'other@example.com', created_at: '2026-02-01T00:00:00.000Z' }),
     contact({ contact_id: 'c_archived', full_name: 'Gone', email: 'gone@example.com', status: 'archived' }),
+    contact({ contact_id: 'c_archived_append', full_name: 'Append Archived', email: 'append.archived@example.com', status: 'active', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' }),
+    contact({ contact_id: 'c_archived_append', full_name: 'Append Archived', email: 'append.archived@example.com', status: 'archived', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-06-01T00:00:00.000Z' }),
     contact({ contact_id: 'c_proof', full_name: 'Proof', email: 'proof@example.com', proof_fixture: 'true' }),
-    contact({ contact_id: 'c_noemail', full_name: 'Phone Only' })
+    contact({ contact_id: 'c_proof_cleaned', full_name: 'Cleaned Proof', email: 'cleaned.proof@example.com', proof_status: 'proof_cleaned' }),
+    contact({ contact_id: 'c_noemail', full_name: 'Phone Only', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-01-01T00:00:00.000Z' }),
+    contact({ contact_id: 'c_noemail', full_name: 'Phone Only', created_at: '2026-01-01T00:00:00.000Z', updated_at: '2026-03-01T00:00:00.000Z', context_summary: 'updated' })
   );
-  // Counted: Existing Person, Scooter (real), Jade untagged, Other (once for two rows), Phone Only = 5.
+  // Counted: Existing Person, Scooter (real), Jade untagged, Other (once for two rows), Phone Only (once despite 2 ledger rows) = 5.
+  // Excluded: c_archived, c_archived_append (older active row superseded by newer archived row), c_proof, c_proof_cleaned, test rows.
   const count = await call('GET', '/api/intake/member-count');
-  eq([count.status, count.data.count], [200, 5], 'the member count is the real network list: one per address, no test, archived or proof rows');
+  eq([count.status, count.data.count], [200, 5], 'the member count collapses append-only contact history: one per active member, excluding append-archived, cleaned-proof and test rows');
   ok(!/@|Scooter|Jade/.test(count.text), 'the count door returns a number only, never a name or an address');
   eq((await call('GET', '/api/intake/member-count', undefined, { secret: false })).status, 401, 'the count door needs the shared secret');
   // A real homepage join clears the 60s member-count cache immediately on the same sheet id.
   const joined = await call('POST', '/api/intake/site-form', { submission_id: 'join_live_count_1', host: 'joinwestpeek.com', form: 'community_join_home', name: 'New Joiner', email: 'new@example.com', role: 'Student', college: 'Morehouse College', city: 'Atlanta' });
   eq([joined.status, joined.data.result], [200, 'created'], 'a homepage join creates a new member');
   eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'a new homepage sign-up raises the live member count immediately without waiting for the 60s cache');
+  // Network OS operator mutations (create, append-only archive/restore, intake convert) also refresh the count immediately.
+  const added = await op('POST', '/api/contacts/create', { full_name: 'Added In OS', email: 'added.os@example.com' });
+  eq(added.status, 200, 'operator adds a person in Network OS');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 7, 'adding a contact in Network OS raises the live count immediately');
+  const archived = await op('POST', '/api/contacts/status', { contact_id: added.data.contact.contact_id, status: 'archived' });
+  eq(archived.status, 200, 'operator archives the contact (append-only)');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'archiving a contact drops the live count immediately even though the older active row stays in the sheet');
+  const restored = await op('POST', '/api/contacts/status', { contact_id: added.data.contact.contact_id, status: 'active' });
+  eq(restored.status, 200, 'operator restores the contact');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 7, 'restoring the contact raises the live count immediately');
+  const archivedBack = await op('POST', '/api/contacts/status', { contact_id: added.data.contact.contact_id, status: 'archived' });
+  eq(archivedBack.status, 200, 're-archive keeps baseline count at 6');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'baseline member count returns to 6');
   const emptyList = await makeApp(fns, { ...world.env, GOOGLE_SHEET_ID: 'sheet_empty_list' });
   const savedContacts = world.google.state.tabs.contacts.splice(1);
   const empty = await emptyList(new Request('https://network.joinwestpeek.com/api/intake/member-count', { headers: { 'x-wp-network-os-intake-secret': SECRET } }));
@@ -398,12 +416,23 @@ let ask;
   ok(countDown.status === 503 && countDown.data.ok === false && countDown.data.count === undefined, 'Sheets down: no number, so the button keeps its plain label');
   world.google.state.fail = 0;
 
-  // A TEST answer from the end-to-end run, and a real answer from Jade's address on a later day.
+  // An append-only second row for a TEST contact is deduplicated in dry-run output and both rows are deleted on apply.
+  world.google.state.tabs.contacts.push(
+    contact({ contact_id: 'c_scooter_test', full_name: 'Scooter Taylor', email: 'scooter.test@example.com', company: 'TEST', created_at: sat, updated_at: sun, status: 'archived', created_by: 'site_form:joinwestpeek.com:community_join_home' })
+  );
+  // Converting a real form answer in Intake Queue also raises the live count immediately.
   await op('POST', '/api/forms', { title: 'Clear test', slug: 'clear-test', questions: [{ type: 'short', label: 'Note' }] });
   const cf = rowsOf('forms').find((f) => f.slug === 'clear-test');
   await op('POST', '/api/forms/status', { form_id: cf.form_id, action: 'publish' });
   await call('POST', '/api/intake/form-response', { submission_id: 'e2e_test_1', form_slug: 'clear-test', name: 'TEST Person', email: 'e2e@example.com', answers: [{ id: 'note', label: 'Note', value: 'hi' }], test: true });
   await call('POST', '/api/intake/form-response', { submission_id: 'jade_real', form_slug: 'clear-test', name: 'Jade W', email: 'jade.fixture@example.com', answers: [{ id: 'note', label: 'Note', value: 'real words' }] });
+  const convResp = await call('POST', '/api/intake/form-response', { submission_id: 'convert_live_1', form_slug: 'clear-test', name: 'Converted Member', email: 'converted.member@example.com', answers: [{ id: 'note', label: 'Note', value: 'real' }] });
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'warm count cache before intake convert (answer alone does not add a contact)');
+  const converted = await op('POST', '/api/intake/review', { intake_id: convResp.data.intake_id, action: 'convert', relationship_owner: 'Scooter' });
+  eq(converted.status, 200, 'converting an intake item adds the person to contacts');
+  eq((await call('GET', '/api/intake/member-count')).data.count, 7, 'converting an intake item into a contact raises the live count immediately');
+  await op('POST', '/api/contacts/status', { contact_id: converted.data.contact.contact_id, status: 'archived' });
+  eq((await call('GET', '/api/intake/member-count')).data.count, 6, 'archiving converted contact returns baseline to 6');
   const targets = [
     { name: 'scooter', from: '2026-11-28T06:00:00.000Z', to: '2026-11-29T06:00:00.000Z' },
     { email: 'jade.fixture@example.com', from: '2026-11-29T06:00:00.000Z', to: '2026-11-30T06:00:00.000Z' }
