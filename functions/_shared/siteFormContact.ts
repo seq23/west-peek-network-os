@@ -87,7 +87,7 @@ export function personTypeFor(form: string) {
  * `message` is not a name any current form uses; it is accepted so a new form
  * does not have to be added here before its words reach the sheet.
  */
-const MESSAGE_FIELDS = ['message', 'description', 'desired_outcome', 'note', 'notes', 'context', 'interest', 'role', 'stage', 'city', 'community_status', 'primary_objective', 'support_timing', 'assessment_diagnosis', 'assessment_classification'] as const;
+const MESSAGE_FIELDS = ['message', 'description', 'desired_outcome', 'note', 'notes', 'context', 'interest', 'role', 'college', 'stage', 'city', 'community_status', 'primary_objective', 'support_timing', 'assessment_diagnosis', 'assessment_classification'] as const;
 
 /** Fields that are never copied into the sheet: bot traps and transport noise. */
 const NEVER_COPY = new Set(['website', '_gotcha', 'submission_id', 'lead_source', 'lead_type', 'site', 'form', 'host']);

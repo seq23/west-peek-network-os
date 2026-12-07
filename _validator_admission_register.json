@@ -2025,6 +2025,25 @@
       "maintenanceCost": "Review on each feature/provider/deploy change.",
       "removalConditions": "Retire only after replacement proof is admitted and docs consolidation records the change.",
       "blockerPolicy": "Noncritical validator; visible but nonblocking unless evidence promotes severity."
+    },
+    {
+      "script": "test:community",
+      "command": "node tests/domain/community-forms-give-take.mjs",
+      "status": "ACTIVE",
+      "admission": "direct_matrix_row",
+      "parentOrMatrixAuthority": "test:site-form-intake",
+      "category": "unit_integration",
+      "severity": "HARD FAIL",
+      "productionRisk": "A Forms draft or a waiting Give and Take ask going public; a name or offer reaching the joinwestpeek.com board; a form answer writing contacts directly; a closed form losing or still taking answers; retention deleting early, late, or touching contacts; an export carrying a live spreadsheet formula.",
+      "whatItProves": "Runs the shipping middleware and Forms / Give and Take handlers (transpiled) against an in-memory Google Sheet: secret and session gates, tab creation on a sheet that predates the tabs, draft/publish/close/reopen, the FORM contract joinwestpeek.com reads, answers to form_responses plus the Intake Queue and never contacts, replay safety, the anonymous board, reviewer reassignment, both-yes introductions, CSV exports, retention dates and deletion, Delete answers with undo, Clear TEST entries, removing one person, and Sheets/Drive outages in plain words.",
+      "whatItDoesNotProve": "Does not prove a deployed Network OS, a live Google Sheets write, Google sign-in, or the joinwestpeek.com pages that call these doors.",
+      "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked.",
+      "ownerDecisionNeeded": "NO unless owner-interruption budget applies.",
+      "expectedFailureFrequency": "Low; repeated failures require product fix or reclassification.",
+      "runtimeCost": "Varies; heavy/browser/provider/postdeploy lanes remain selectable by tier.",
+      "maintenanceCost": "Review on each feature/provider/deploy change.",
+      "removalConditions": "Retire only after replacement proof is admitted and docs consolidation records the change.",
+      "blockerPolicy": "Blocks selected lifecycle stage due to security, data, build, critical journey, cleanup, or artifact risk."
     }
   ],
   "severityPolicy": {

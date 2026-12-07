@@ -23,6 +23,9 @@ sheet app".
 | Route | Called by |
 |---|---|
 | `functions/api/intake/site-form.ts` | join-west-peek-main's lead handler — every West Peek website form lands on the `contacts` tab |
+| `functions/api/intake/forms/[slug].ts`, `functions/api/intake/form-response.ts`, `functions/api/intake/give-take/index.ts`, `functions/api/intake/give-take/board.ts` | join-west-peek-main (`functions/_lib/network-os.mjs`): joinwestpeek.com/f/<form>, /update and Give and Take. Same shared secret as site-form |
+| `functions/api/intake/member-count.ts` | join-west-peek-main (`fetchMemberCount`): the live number on the joinwestpeek.com Join button. A number only |
+| `functions/api/intake/test-entries.ts`, `functions/api/intake/retention-proof.ts`, `functions/api/intake/fake-entry-check.ts` | only `scripts/community/door-ops.mjs` (the publish-time operations below), never a site |
 | `functions/api/intake/pitch-lab.ts`, `functions/api/intake/pitch-lab-profile.ts` | west-peek-pitch-lab (see `docs/PITCH_LAB_HANDOFF_CONTRACT.md`) |
 | `functions/api/sheets/snapshot.ts`, `functions/api/intake/create.ts` | West Peek OS's Network OS client |
 
@@ -48,6 +51,93 @@ sheet app".
 - **Branches are `work/*`; merge only when every check is green, never `--admin`** (`AGENTS.md`).
 - **Ask, don't decide**: who is on the allowlist, brand, copy meaning, anything that changes which
   tab a caller's data lands on. Code, tests, validators, docs: decide and record in the PR.
+
+## Forms and Give and Take (Scooter, 28 Nov 2026)
+- Two left-menu screens: **Forms** (`src/ui/Forms.tsx`) and **Give & Take** (`src/ui/GiveTake.tsx`), over the
+  sheet tabs `forms`, `form_responses` and `give_take`. Rules live in `functions/_shared/community.ts` (pure),
+  I/O in `functions/_shared/communityStore.ts`; screen APIs under `functions/api/forms/`, `functions/api/give-take/`,
+  `functions/api/community/` (sign-in required).
+- The three tabs are created on first use by `createMissingTabs` (`functions/_shared/sheets.ts`) when the sheet
+  does not have them, with exactly their contract headers. An existing tab is never altered.
+- **Form answers and Give and Take asks/offers write `form_responses` / `give_take` plus an `intake_queue` item,
+  never `contacts`** — a reviewer converts them in the Intake Queue (his item 3).
+- Retention (his answers): answers 24 months after their form closes; asks and offers 12 months after they end;
+  "Delete answers" has a 30-day undo; contacts are never deleted by it. It runs whenever either screen opens
+  (at most every 6 hours per server) and on "Run the retention check now".
+- Retention also runs from the doors joinwestpeek.com calls (form page, answer, ask/offer, board), through
+  `retentionQuietly` (same 6-hour throttle per server and sheet; a failure is logged and never fails the door),
+  so deletion happens on its dates with nobody opening Network OS and no scheduler.
+- TEST entries (`test: true` from a joinwestpeek.com preview) show on the board when this Network OS is a branch
+  preview, or when the secret-holding caller asks `GET /api/intake/give-take/board?include_test=1` (only a
+  joinwestpeek.com PREVIEW sends it; the production site never does). "Clear TEST entries" deletes them.
+- The Update template lives once, in `updateTemplate()` (community.ts); `GET /api/forms` serves it as
+  `update_template` and the Forms screen's "Start from today's Update" uses it.
+
+### The fake-entry run Scooter asked for before Give and Take opens (works after this lands)
+This Network OS's branch previews cannot sign in (its preview environment holds no secrets), so the run uses
+**production Network OS** with entries marked TEST:
+1. **join-west-peek-main's part:** its PREVIEW environment points its Network OS calls at production
+   (`WP_NETWORK_OS_PREVIEW_URL` accepting `https://network.joinwestpeek.com`, or the preview reading
+   `WP_NETWORK_OS_INTAKE_URL`), sends `test: true` on every answer, ask and offer, and adds `?include_test=1` to
+   its board read. Its production site never sends either.
+2. On that joinwestpeek.com preview, every entry from a **real firm inbox we read** (an address at
+   westpeek.ventures, joinwestpeek.com or westpeekproductions.com, e.g. `info@westpeek.ventures`, plus-addressed
+   for the giver), so the 6-digit code really arrives and is typed in: fill a published form twice (newsletter box
+   left unticked once, ticked once); send **two** TEST asks and, once one is approved, a TEST offer on it, each
+   through the 6-digit email code.
+3. In production Network OS (signed in): see each in the Intake Queue and in Forms / Give and Take; approve **both**
+   TEST asks with the business-only tick; reload the preview's Give and Take board and see the approved words with
+   no name; mark the ask with the offer introduced after both yeses, and leave the other approved; export asks and
+   gives to CSV.
+4. **Write the results:** `npm run community:fake-entry-check -- --env production --since <the run's date>
+   --report <DELIVERABLES_DIR>/publish-results.md`. Read only. It checks, on the live sheet, each part Scooter
+   named: saving (answers, asks, offer), the review queue (every entry has its Intake Queue item; asks approved by a
+   named reviewer with the business-only tick), the board (an approved TEST ask with no name or address; the
+   production board shows no TEST ask), introductions by hand (both yeses recorded), the 6-digit code (every ask,
+   offer and ticked answer code-confirmed, to a firm inbox), the consent box ("no" unticked, "yes" ticked) and the
+   exports (asks-and-gives and the form's answers carry every TEST entry). Each line is `Passed:` or `NOT CLEAN:`;
+   a run with nothing in it is NOT CLEAN, never clean. The deletions are `community:retention-proof` (step 3 below).
+5. "Clear TEST entries" in Network OS. The production board never showed a TEST ask at any step.
+
+### Scooter's 1 Dec 2026 asks on this side
+- **Member count** (`GET /api/intake/member-count`, `memberCount` in community.ts): the network list (`contacts`),
+  latest state per `contact_id`, one per address, without archived/merged rows, active/cleaned proof fixtures or
+  test entries (the word "test" in the name, company or address). Kept 60 s per server and cleared immediately on a
+  new homepage sign-up, test-entry delete, or Network OS contact create/archive/restore/intake conversion. `npm run community:member-count -- --env production` prints it; add
+  `--site https://joinwestpeek.com` and it also fails unless the live Join button source shows that number (LAND's live proof).
+- **Clearing his named test entries at the publish** (`POST /api/intake/test-entries`,
+  `matchNamedTestEntries`): a target is an exact address or a name, plus a window of at most 14 days. A row is
+  deleted only when it is that person, made in that window, AND marked as a test; a contacts row must also have
+  been made by a website form. Everything else that person has in that window is KEPT and reported (a real
+  contact a test only updated stays). Dry run by default; `--apply` deletes, then a fresh read proves them gone.
+  This is the only path that deletes `contacts` rows outside proof fixtures, and only on the partner's request.
+  `npm run community:clear-test-entries -- --env production --targets '<json>' --include-flagged [--apply]`.
+- **Retention proof on the live sheet** (`POST /api/intake/retention-proof`): writes TEST records either side
+  of the 24-month and 12-month lines, runs the real retention rules, checks what went and what stayed, then
+  removes every record it wrote. `npm run community:retention-proof -- --env production`.
+- A student's **college** from the homepage sign-up lands in the contact's `context_summary` next to the role.
+
+### What holds the joinwestpeek.com preview's count and TEST run, and the order at the publish
+Checked 4 Dec 2026: this repo's branch preview answers `503 SHARED_SECRET_MISSING` on every `/api/intake/*`
+door, and production answers `401` on `/api/intake/member-count` because the door is not on `main` yet. Adding
+`WP_NETWORK_OS_INTAKE_SECRET` to the branch preview would **not** fix this: the preview environment holds no
+Google credentials, so it cannot read the sheet (see the fake-entry run above). The real count and the TEST run
+need **production Network OS carrying these doors**, so they run in this order at the publish (LAND):
+1. This repo's PR lands first. The new doors only answer callers that hold the shared secret, and Give and Take
+   stays closed on the site, so nothing a visitor sees changes yet.
+Steps 2–5 each add `--report <DELIVERABLES_DIR>/publish-results.md`: door-ops appends what happened in plain
+words (a failure as `NOT CLEAN: …`, never left out), and that one file is the results Scooter asked to be sent.
+It names people and addresses, so it goes to him as a private deliverable, never into this public repo.
+2. `npm run community:member-count -- --env production` gives today's real number (his 1 Dec question).
+3. `npm run community:retention-proof -- --env production` proves the 24-month and 12-month deletions live.
+4. `npm run community:clear-test-entries -- --env production --targets '<json>' --include-flagged`. Dry run
+   first; then `--apply` for his Saturday (28 Nov) TEST sign-up under his name and Sunday's (29 Nov) Test
+   Company entries, by the address in his 1 Dec email. A fresh read proves they are gone.
+5. join-west-peek-main lands. Its live check runs `community:member-count -- --site https://joinwestpeek.com`
+   so the Join button's number is proven to match.
+6. The fake-entry run above, ending with `community:fake-entry-check -- --env production --report
+   <DELIVERABLES_DIR>/publish-results.md`, which appends its results to the same file. Give and Take opens only
+   after that file has no NOT CLEAN line, he has the results, and he approves the privacy words.
 
 ## How to make a change
 1. Branch `work/<slug>` off `main`.
@@ -82,5 +172,84 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | `scripts/sheets/validate-schema-contract.mjs` | writes use canonical sheet headers |
 | `tests/integration/trigger-sheet-safety.mjs` | Gmail trigger to sheet writes stay safe (`npm run validate:trigger-sheet-proof`) |
 | `scripts/check-no-plaintext-secrets.mjs` | no plaintext secrets committed |
+| `tests/domain/community-forms-give-take.mjs` (`npm run test:community`) | Forms and Give and Take end to end on the shipping handlers over an in-memory sheet: gates, draft/publish/close, the FORM contract, answers to review not contacts, the anonymous board, both-yes intros, exports, retention, TEST clearing, outages |
+| `tests/domain/door-ops-site-check.mjs` (in `npm run test:community`) | door-ops' `--site` Join-button check, and that `--report` writes every outcome for Scooter, a failure as NOT CLEAN, a local run never called live; the fake-entry check's full list, a missing step or no run at all as NOT CLEAN |
+| `scripts/community/first-run.mjs` (`npm run first-run -- --url <preview>`) | a deployed Network OS keeps its sign-in and door gates; then Scooter's first session in a real browser on the built app (fake sheet): make, save, reload, publish a form, see a TEST answer; approve a TEST ask, reload, board carries no name. Prints `FIRST_RUN OK` |
 
 Prove a new guard negatively before merging: plant the defect, watch it fail, remove it.
+
+## Porter may run
+
+Derived by Porter from this repo's `package.json` because the RUNBOOK had no such section. Edit it freely — a human's list here wins over the derivation, and a job that needs a data-op the repo lacks writes the script and names it here in the same PR.
+
+- `build` — `tsc -b && vite build`
+- `first-run` — `node scripts/community/first-run.mjs` (pass `--url <preview>`)
+- `test:community` — `node tests/domain/community-forms-give-take.mjs`
+- `community:member-count` — `node scripts/community/door-ops.mjs member-count` (`--env production|local`; prints the Join button's real number; `--site <https origin>` also proves the site shows it)
+- `community:clear-test-entries` — `node scripts/community/door-ops.mjs clear-test-entries` (`--targets '<json>' [--include-flagged] [--apply]`; dry run unless `--apply`)
+- `community:retention-proof` — `node scripts/community/door-ops.mjs retention-proof` (TEST records either side of the 24- and 12-month lines, real rules, all removed after)
+- `community:fake-entry-check` — `node scripts/community/door-ops.mjs fake-entry-check` (read only; `--since <date>`; the fake-entry run's results, each check PASS or NOT CLEAN)
+- All four `community:*` door-ops take `--report <file.md>`: the plain-words results for Scooter, appended per run
+- `community:local-preview` — `node scripts/community/local-preview.mjs` (local app over a fake sheet; never a real one)
+- `test:ai-helper-approval-flow` — `node tests/integration/ai-helper-approval-flow.mjs`
+- `test:contact-list` — `node --experimental-strip-types tests/domain/contact-list.mjs`
+- `test:critical-ui-data-flow` — `node tests/integration/critical-ui-data-flow.mjs`
+- `test:display-normalization` — `node --experimental-strip-types tests/integration/display-normalization.mjs`
+- `test:domain` — `node tests/domain/workflows.mjs`
+- `test:e2e` — `playwright test`
+- `test:e2e:container` — `bash scripts/testing/run-container-playwright.sh`
+- `test:e2e:container:xvfb` — `xvfb-run -a bash scripts/testing/run-container-playwright.sh`
+- `test:e2e:coverage-required` — `playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/provider-failure-auth-mobile-edge.spec.ts tests/e2e/public-event-and-pitchlab.spec.ts --trace on --workers=1`
+- `test:e2e:google-private-key-contract` — `playwright test tests/e2e/google-private-key-contract.spec.ts --trace on --workers=1`
+- `test:e2e:live` — `playwright test tests/e2e/network-os.live.spec.ts --trace on --workers=1`
+- `test:e2e:live-gmail` — `playwright test tests/e2e/live-gmail-trigger-ingestion.spec.ts --trace on --workers=1`
+- `test:e2e:live-gmail-forward-only:real` — `LIVE_GMAIL_FORWARD_ONLY_E2E=1 playwright test tests/e2e/live-gmail-forward-only-runtime.spec.ts --trace on --workers=1`
+- `test:e2e:live-gmail:real` — `LIVE_GMAIL_TRIGGER_E2E=1 playwright test tests/e2e/live-gmail-trigger-ingestion.spec.ts --trace on --workers=1`
+- `test:e2e:local-functions-headed` — `PLAYWRIGHT_HEADED=1 playwright test tests/e2e/provider-failure-auth-mobile-edge.spec.ts tests/e2e/public-event-and-pitchlab.spec.ts --headed --trace on --workers=1`
+- `test:e2e:local-headed` — `PLAYWRIGHT_HEADED=1 playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/network-os.spec.ts --headed --trace on --workers=1`
+- `test:e2e:master-gauntlet` — `playwright test tests/e2e/master-gauntlet.spec.ts --trace on --workers=1`
+- `test:e2e:maxdepth` — `playwright test tests/e2e/network-os.spec.ts --trace on --workers=1`
+- `test:e2e:maxdepth-headed` — `PLAYWRIGHT_HEADED=1 playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/network-os.spec.ts tests/e2e/provider-failure-auth-mobile-edge.spec.ts --headed --trace on --workers=1`
+- `test:e2e:public-pitchlab-real` — `playwright test tests/e2e/public-event-and-pitchlab.spec.ts --grep "postdeploy Pitch Lab signed profile and packet" --trace on --workers=1`
+- `test:e2e:tier4-ultimate-live` — `TIER4_ULTIMATE_LIVE_PROOF=1 playwright test tests/e2e/tier4-ultimate-live-proof.spec.ts --trace on --workers=1`
+- `test:environment-doctor` — `node scripts/testing/environment-doctor.mjs`
+- `test:event-database-intake` — `node tests/domain/event-database-intake.mjs`
+- `test:everything` — `npm run validate:predeploy:full`
+- `test:everything:tier1` — `node scripts/run-test-everything-aggregate.mjs --tier=1`
+- `test:everything:tier1:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything:tier1`
+- `test:everything:tier2` — `node scripts/run-test-everything-aggregate.mjs --tier=2`
+- `test:everything:tier2:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything:tier2`
+- `test:everything:tier3` — `node scripts/run-test-everything-aggregate.mjs --tier=3`
+- `test:everything:tier3:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything:tier3`
+- `test:everything:unmatrixed` — `node scripts/run-test-everything-aggregate.mjs --tier=2 --include-unmatrixed`
+- `test:everything:with-env` — `node scripts/run-with-temp-env.mjs -- npm run test:everything`
+- `test:gauntlet:local` — `node --experimental-strip-types tests/integration/local-master-gauntlet.mjs`
+- `test:gmail-forward-only-seed-generator` — `node tests/integration/forward-only-gmail-seed-generator.mjs`
+- `test:hostile-trigger-sheet-regressions` — `node tests/integration/hostile-trigger-sheet-regressions.mjs`
+- `test:latest-record` — `node --experimental-strip-types tests/integration/latest-record.mjs`
+- `test:pitchlab-handoff` — `node tests/domain/pitch-lab-handoff.mjs`
+- `test:pitchlab-profile-lead` — `node tests/domain/pitch-lab-profile-lead.mjs`
+- `test:provider-architecture` — `node --experimental-strip-types tests/integration/provider-architecture.mjs`
+- `test:site-form-intake` — `node tests/domain/site-form-intake.mjs`
+- `test:trigger-sheet-safety` — `node tests/integration/trigger-sheet-safety.mjs`
+- `test:web-contracts:mocked` — `node --experimental-strip-types tests/integration/mock-web-contracts.mjs`
+- `test:with-env` — `node scripts/testing/with-test-env.mjs`
+- `typecheck` — `tsc --noEmit`
+- `validate:9c` — `npm run test:pitchlab-handoff`
+- `validate:all` — `npm run validate:secrets && npm run validate:oauth-connect-contract && npm run validate:provider-error-contract && npm run validate:tier4-cleanup-contract && npm run test:ai-helper-approval-flow && npm run test:critical-ui-data-flow && npm run test:display-normalization && npm run test:latest-record && npm run test:contact-list && npm run validate:trigger-sheet-proof && npm run test:domain && npm run test:pitchlab-handoff && npm run test:pitchlab-profile-lead && npm run test:event-database-intake && npm run build`
+- `validate:auth-state-vault` — `node scripts/validate-auth-state-vault-contract.mjs`
+- `validate:container-snapshot-fallback` — `node scripts/testing/validate-container-snapshot-fallback.mjs`
+- `validate:env` — `node scripts/validate-env.mjs`
+- `validate:everything` — `node scripts/validate-everything.mjs --tier=1`
+- `validate:final-tier` — `node scripts/run-test-everything-aggregate.mjs --tier=3`
+- `validate:final-tier:with-env` — `node scripts/run-with-temp-env.mjs -- npm run validate:final-tier`
+- `validate:oauth-connect-contract` — `node scripts/validate-oauth-connect-contract.mjs`
+- `validate:provider-error-contract` — `node scripts/validate-provider-error-contract.mjs`
+- `validate:provider-lanes` — `node scripts/validate-provider-lanes.mjs`
+- `validate:release` — `npm run validate:all && npm run build`
+- `validate:secret-policy` — `node scripts/testing/validate-secret-policy.mjs`
+- `validate:secrets` — `node scripts/check-no-plaintext-secrets.mjs`
+- `validate:sheets-schema-contract` — `node scripts/sheets/validate-schema-contract.mjs`
+- `validate:tier4-cleanup-contract` — `node scripts/validate-tier4-cleanup-contract.mjs`
+- `validate:trigger-sheet-proof` — `npm run test:trigger-sheet-safety && npm run test:hostile-trigger-sheet-regressions`
+- `validate:triggers` — `node scripts/validate-trigger-product-promises.mjs`

@@ -1,5 +1,6 @@
 import { requireAuthenticatedUser, type AuthEnv } from '../../_shared/auth';
 import { json, readJson } from '../../_shared/json';
+import { clearMemberCountCache } from '../../_shared/memberCountCache';
 import { appendRecord, readTab, sheetsUnavailable, type RuntimeEnv } from '../../_shared/sheets';
 import { normalizeIntakeTouch, shouldCreateTouchFromIntake } from '../../_shared/intakeConversion';
 
@@ -50,6 +51,7 @@ export async function onRequestPost({ request, env }: Context) {
       const duplicate = contacts.find((row) => String(row.email || '').trim().toLowerCase() && String(row.email || '').trim().toLowerCase() === String(contact?.email || '').trim().toLowerCase());
       if (duplicate) return json({ ok: false, error: 'This person may already be in the West Peek Network.', duplicate }, { status: 409 });
       await appendRecord(env, 'contacts', contact);
+      clearMemberCountCache(env.GOOGLE_SHEET_ID);
       decisionRow.converted_contact_id = String(contact.contact_id);
       const touch = buildTouchFromIntake(reviewedIntake, contact, user.email, now);
       if (touch) await appendRecord(env, 'relationship_touches', touch);

@@ -563,7 +563,7 @@
       "category": "visual e2e",
       "severity": "INFO / NO VALIDATION",
       "productionRisk": "critical browser states not human-visible reviewed",
-      "proofLayer": "VISUAL ARTIFACTS GENERATED — HUMAN REVIEW NOT PROVEN",
+      "proofLayer": "VISUAL ARTIFACTS GENERATED \u2014 HUMAN REVIEW NOT PROVEN",
       "doesNotProve": "human approval unless reviewed",
       "blockerPolicy": "Orchestration/alias/reporting lane; status derives from child validators.",
       "failureHandling": "Diagnostic/orchestration only; no independent pass claim."
@@ -1137,6 +1137,18 @@
       "productionRisk": "site form submissions never reaching the contacts tab",
       "proofLayer": "INTEGRATION TESTS PASSED",
       "doesNotProve": "deployed door, live sheet write, or site-side configuration",
+      "blockerPolicy": "Blocks selected lifecycle stage due to security, data, build, critical journey, cleanup, or artifact risk.",
+      "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked."
+    },
+    {
+      "name": "forms and give and take",
+      "command": "npm run test:community",
+      "tier": "tier1",
+      "category": "integration contract",
+      "severity": "HARD FAIL",
+      "productionRisk": "a draft or a waiting ask going public, a name on the board, answers writing contacts directly, retention deleting the wrong rows",
+      "proofLayer": "INTEGRATION TESTS PASSED",
+      "doesNotProve": "deployed Network OS, live sheet write, Google sign-in, or the joinwestpeek.com pages",
       "blockerPolicy": "Blocks selected lifecycle stage due to security, data, build, critical journey, cleanup, or artifact risk.",
       "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked."
     }

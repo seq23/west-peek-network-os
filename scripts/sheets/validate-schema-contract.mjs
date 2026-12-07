@@ -22,7 +22,12 @@ for (const [tab, spec] of Object.entries(contract.tabs)) {
   else if (JSON.stringify(runtime[tab]) !== JSON.stringify(spec.headers)) failures.push(`${tab}: runtime headers differ from schema contract`);
   for (const required of ['proof_run_id','proof_test_id','proof_fixture']) if (!spec.headers.includes(required)) failures.push(`${tab}: missing cleanup ownership header ${required}`);
   for (const field of ['required_fields','immutable_fields','nullable_fields','append_behavior','update_behavior']) if (!(field in spec)) failures.push(`${tab}: missing schema policy ${field}`);
-  if (spec.deletion_policy !== 'exact_registered_fixture_only') failures.push(`${tab}: unsafe deletion policy`);
+  // A tab may delete real rows only on a dated retention rule its owner set (Forms and Give and
+  // Take, Scooter 28 Nov 2026), declared here with its months and his words; every other tab deletes
+  // registered proof fixtures only.
+  if (spec.deletion_policy === 'retention_window_or_registered_fixture') {
+    if (!spec.retention || !Number.isInteger(spec.retention.months) || spec.retention.months < 1 || !String(spec.retention.words || '').trim()) failures.push(`${tab}: retention deletion declared without months and the owner's words`);
+  } else if (spec.deletion_policy !== 'exact_registered_fixture_only') failures.push(`${tab}: unsafe deletion policy`);
 }
 for (const tab of Object.keys(runtime)) if (!contract.tabs[tab]) failures.push(`${tab}: runtime tab absent from schema contract`);
 for (const forbidden of ['header repair failed', 'ensureTabHeaders']) if (source.includes(forbidden)) failures.push(`unsafe runtime header mutation remains: ${forbidden}`);

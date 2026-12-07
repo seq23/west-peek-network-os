@@ -14,6 +14,7 @@
  */
 
 import { json } from '../../_shared/json';
+import { clearMemberCountCache } from '../../_shared/memberCountCache';
 import { appendRecord, readTab, readTabPhysicalRows, sheetsUnavailable } from '../../_shared/sheets';
 import {
   PROOF_RUN_ID_PATTERN,
@@ -95,6 +96,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: S
     });
 
     const written = await upsertSiteFormContact(env, payload, proof);
+    if (written.result === 'created' && !proof.isProof) clearMemberCountCache(env.GOOGLE_SHEET_ID);
     return json({
       ok: true,
       contact_id: written.contact_id,
