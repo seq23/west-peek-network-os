@@ -54,6 +54,8 @@ reserved runtime name. `/api/health` reports the door's readiness under
 `siteFormIntake`, because the calling sites deliberately still answer the
 visitor `ok:true` when only the email succeeded.
 
+`ANTHROPIC_API_KEY` (9 Dec 2026): the Pages secret holds West Peek's own Anthropic key (the info@westpeek account, vault `WP_ANTHROPIC_API_KEY`), so Network OS Claude calls bill West Peek. The name stays `ANTHROPIC_API_KEY`; the value is set from the vault, never typed.
+
 Claude model ids are not environment values. They live in `functions/_shared/modelPlan.ts`, taken from the Boss OS model plan (`src/shared/models/chains.json`). Any `ANTHROPIC_MODEL` or `ANTHROPIC_VISION_MODEL` still set on Cloudflare is ignored.
 
 ## Google private key formats

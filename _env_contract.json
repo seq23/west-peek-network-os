@@ -85,6 +85,7 @@
     {
       "provider": "Anthropic",
       "usage": "AI summary/OCR/draft assistance only, never external execution.",
+      "key_note": "2026-12-09: the ANTHROPIC_API_KEY Pages secret holds West Peek's own Anthropic key (info@westpeek account, vault WP_ANTHROPIC_API_KEY), so Network OS Claude spend bills West Peek; the secret name is unchanged.",
       "proof": "provider route smoke or UNPROVEN"
     },
     {
