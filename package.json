@@ -17,7 +17,7 @@
     "postdeploy:smoke": "node scripts/postdeploy-smoke.mjs",
     "preview": "vite preview",
     "sheets:maintain": "node scripts/sheets/maintain-google-sheet.mjs",
-    "test:domain": "node tests/domain/workflows.mjs && node tests/domain/model-plan.mjs && node tests/domain/claude-cap-ledger.mjs",
+    "test:domain": "node tests/domain/workflows.mjs && node tests/domain/model-plan.mjs && node tests/domain/claude-cap-ledger.mjs && npm run -s model-plan:check",
     "test:e2e": "playwright test",
     "test:e2e:coverage-required": "playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/provider-failure-auth-mobile-edge.spec.ts tests/e2e/public-event-and-pitchlab.spec.ts --trace on --workers=1",
     "test:e2e:live": "playwright test tests/e2e/network-os.live.spec.ts --trace on --workers=1",
@@ -160,7 +160,8 @@
     "community:member-count": "node scripts/community/door-ops.mjs member-count",
     "community:clear-test-entries": "node scripts/community/door-ops.mjs clear-test-entries",
     "community:retention-proof": "node scripts/community/door-ops.mjs retention-proof",
-    "community:fake-entry-check": "node scripts/community/door-ops.mjs fake-entry-check"
+    "community:fake-entry-check": "node scripts/community/door-ops.mjs fake-entry-check",
+    "model-plan:check": "node node_modules/search-loop/bin/model-call-check.mjs --allow model-plan.allow.json"
   },
   "dependencies": {
     "@vitejs/plugin-react": "latest",
@@ -176,7 +177,8 @@
     "@playwright/test": "latest",
     "@types/node": "^25.9.3",
     "@types/react": "latest",
-    "@types/react-dom": "latest"
+    "@types/react-dom": "latest",
+    "search-loop": "github:seq23/search-loop#v1.22.0"
   },
   "engines": {
     "node": ">=20"

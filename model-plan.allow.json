@@ -1,0 +1,7 @@
+{
+  "allow": [
+    { "glob": "functions/_shared/modelPlan.ts", "group": "R", "reason": "this repo's copy of the plan's claude_api lane rows (kind 1 people drafts, kind 3 reading); the one place a model is named" },
+    { "glob": "functions/_shared/anthropic.ts", "group": "D", "reason": "lane adapter for the plan's claude_api lane: Anthropic wire format only, models from modelPlan.ts, every call gated and metered by the Boss OS Claude API ledger" },
+    { "glob": "tests/domain/*.mjs", "group": "D", "reason": "domain tests: stubbed fetch, fake keys and the retired ids the model plan test refuses" }
+  ]
+}
