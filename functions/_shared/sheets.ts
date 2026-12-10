@@ -29,8 +29,11 @@ export const TAB_HEADERS = {
 /**
  * The three tabs Forms and Give and Take keep (Scooter, 28 Nov 2026). They are NEW tabs: a sheet
  * that predates them simply does not have them yet, so `createMissingTabs` makes each one that is
- * absent, with its exact header row, before the first read. It never touches a tab that exists —
- * an existing tab with the wrong headers still fails closed with SHEETS_SCHEMA_MISMATCH.
+ * absent, with its exact header row, before the first read. A tab that exists but holds no cell at
+ * all (made by hand, or a create whose header write failed) gets the same header row: on 10 Dec 2026
+ * give_take and form_responses had no header and every Forms and Give and Take call answered 503.
+ * A tab with any value in it is never written — wrong headers still fail closed with
+ * SHEETS_SCHEMA_MISMATCH.
  */
 export const COMMUNITY_TABS = ['forms', 'form_responses', 'give_take'] as const satisfies readonly SheetTabName[];
 type SheetTabName = keyof typeof TAB_HEADERS;
@@ -138,16 +141,41 @@ export async function createMissingTabs(env: RuntimeEnv, tabs: readonly SheetTab
       body: JSON.stringify({ requests: missing.map((tab) => ({ addSheet: { properties: { title: tab, gridProperties: { frozenRowCount: 1, columnCount: TAB_HEADERS[tab].length } } } })) })
     });
     if (!create.ok) throw new Error(`SHEETS_CREATE_TABS_FAILED:${create.status}:${await create.text()}`);
-    for (const tab of missing) {
-      const headers = TAB_HEADERS[tab];
-      const headerRange = encodeURIComponent(`${tab}!A1:${columnName(headers.length)}1`);
-      const write = await sheetsFetch(env, token, `values/${headerRange}?valueInputOption=RAW`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [headers] }) });
-      if (!write.ok) throw new Error(`SHEETS_CREATE_TABS_HEADER_FAILED:${tab}:${write.status}:${await write.text()}`);
-      recentlyValidatedHeaders.delete(`${env.GOOGLE_SHEET_ID}:${tab}`);
-    }
+  }
+  const empty = await emptyTabs(env, token, tabs.filter((tab) => existing.has(tab)));
+  for (const tab of [...missing, ...empty]) {
+    const headers = TAB_HEADERS[tab];
+    const headerRange = encodeURIComponent(`${tab}!A1:${columnName(headers.length)}1`);
+    const write = await sheetsFetch(env, token, `values/${headerRange}?valueInputOption=RAW`, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ values: [headers] }) });
+    if (!write.ok) throw new Error(`SHEETS_CREATE_TABS_HEADER_FAILED:${tab}:${write.status}:${await write.text()}`);
+    recentlyValidatedHeaders.delete(`${env.GOOGLE_SHEET_ID}:${tab}`);
   }
   createdTabsChecked.set(cacheKey, Date.now());
-  return { created: missing as string[] };
+  return { created: missing as string[], headed: empty as string[] };
+}
+
+/**
+ * The tabs among `tabs` that hold no value in any cell. Row 1 is read first; only a tab whose row 1
+ * is blank is then read whole, so a tab with data below a blank row 1 is not empty (left to fail
+ * closed). A read that fails throws: unknown is never "empty".
+ */
+async function emptyTabs(env: RuntimeEnv, token: string, tabs: readonly SheetTab[]) {
+  const blank = (rows: unknown[][] | undefined) => !(rows || []).some((row) => (row || []).some((cell) => String(cell ?? '').trim() !== ''));
+  const firstRows = await batchGetRanges(env, token, tabs.map((tab) => `${tab}!A1:ZZ1`));
+  const rowOneBlank = tabs.filter((_, index) => blank(firstRows[index]));
+  const whole = await batchGetRanges(env, token, rowOneBlank.map((tab) => `${tab}!A:ZZ`));
+  return rowOneBlank.filter((_, index) => blank(whole[index]));
+}
+
+async function batchGetRanges(env: RuntimeEnv, token: string, ranges: readonly string[]) {
+  if (!ranges.length) return [] as string[][][];
+  const params = new URLSearchParams();
+  for (const range of ranges) params.append('ranges', range);
+  const response = await sheetsFetch(env, token, `values:batchGet?${params.toString()}`);
+  if (!response.ok) throw new Error(`SHEETS_EMPTY_TAB_READ_FAILED:${response.status}:${await response.text()}`);
+  const payload = await response.json() as { valueRanges?: Array<{ values?: string[][] }> };
+  if (!Array.isArray(payload.valueRanges) || payload.valueRanges.length !== ranges.length) throw new Error('SHEETS_EMPTY_TAB_READ_FAILED:ranges');
+  return payload.valueRanges.map((range) => range.values || []);
 }
 
 export async function readTab(env: RuntimeEnv, tab: SheetTab, options: { ensureHeaders?: boolean } = {}) {

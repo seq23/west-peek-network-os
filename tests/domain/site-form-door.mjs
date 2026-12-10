@@ -17,36 +17,12 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
-import { mkdtempSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { dirname, join, relative, resolve } from 'node:path';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { transpile } from './_transpile.mjs';
 
-const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
-const ts = (await import('typescript')).default;
-
-/** Transpile a .ts file and every relative import it pulls in into a temp dir of .mjs files. */
-function transpileGraph(entry, outDir, seen = new Set()) {
-  if (seen.has(entry)) return;
-  seen.add(entry);
-  let source = readFileSync(entry, 'utf8');
-  source = source.replace(/from '(\.{1,2}\/[^']+)'/g, (_, spec) => {
-    const target = resolve(dirname(entry), spec.endsWith('.ts') ? spec : `${spec}.ts`);
-    transpileGraph(target, outDir, seen);
-    return `from '${spec.replace(/\.ts$/, '')}.mjs'`;
-  });
-  const { outputText } = ts.transpileModule(source, { compilerOptions: { module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022 }, fileName: entry });
-  const out = join(outDir, relative(ROOT, entry)).replace(/\.ts$/, '.mjs');
-  mkdirSync(dirname(out), { recursive: true });
-  writeFileSync(out, outputText);
-}
-
-const OUT = mkdtempSync(join(tmpdir(), 'site-form-door-'));
-const ENTRY = join(ROOT, 'functions/api/intake/site-form.ts');
-transpileGraph(ENTRY, OUT);
-const door = await import(pathToFileURL(join(OUT, 'functions/api/intake/site-form.mjs')).href);
-const sheetsMod = await import(pathToFileURL(join(OUT, 'functions/_shared/sheets.mjs')).href);
-const intakeMod = await import(pathToFileURL(join(OUT, 'functions/_shared/siteFormIntake.mjs')).href);
+const load = transpile(['functions/api/intake/site-form.ts'], 'site-form-door-');
+const door = await load('functions/api/intake/site-form.ts');
+const sheetsMod = await load('functions/_shared/sheets.ts');
+const intakeMod = await load('functions/_shared/siteFormIntake.ts');
 const HEADERS = sheetsMod.TAB_HEADERS;
 
 let checks = 0;
