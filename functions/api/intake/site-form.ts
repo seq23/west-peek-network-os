@@ -7,30 +7,41 @@
  * `functions/_shared/siteFormIntake.ts` for why this one writes `contacts`
  * directly where Pitch Lab writes `intake_queue`.
  *
- * Idempotency: `submission_id` is hashed into `provider_replay_guard` under
- * provider `site_form` before the contacts write. A retry of the same
- * submission finds its own guard row and returns the contact it already made,
- * so a network retry on the sites' side cannot produce a second row.
+ * Order (9 Dec 2026): the contact first, the replay guard after. Until then the
+ * guard row was written first and the contact second, after reading every cell
+ * of `contacts`; lead.js gave up at 5 s, the request was cancelled between the
+ * two writes, and 79 of 141 submissions in 30 days left a guard row and no
+ * contact, after which a retry was answered "duplicate_ignored" with nothing
+ * saved. Now:
+ *  - the writes run under waitUntil, so a caller that hangs up does not cancel
+ *    them;
+ *  - only the columns that decide a match are read (never A:ZZ);
+ *  - a guard row whose contact is missing is healed by writing the contact;
+ *  - the upsert is keyed on email, so a retry that arrives before the guard
+ *    row exists updates the same contact rather than adding a second.
  */
 
 import { json } from '../../_shared/json';
 import { clearMemberCountCache } from '../../_shared/memberCountCache';
-import { appendRecord, readTab, readTabPhysicalRows, sheetsUnavailable } from '../../_shared/sheets';
+import { appendRecord, readTabColumns, sheetsUnavailable } from '../../_shared/sheets';
 import {
   PROOF_RUN_ID_PATTERN,
   SITE_FORM_PROVIDER,
   SITE_FORM_SUBMISSION_ID_HEADER,
   checkSiteFormSecret,
-  findExistingContact,
+  findSiteFormContact,
   readProofContext,
   submissionHash,
+  type ProofContext,
   text,
   upsertSiteFormContact,
   validateSiteFormPayload,
   type SiteFormIntakeEnv
 } from '../../_shared/siteFormIntake';
 
-export async function onRequestPost({ request, env }: { request: Request; env: SiteFormIntakeEnv }) {
+type SiteFormContext = { request: Request; env: SiteFormIntakeEnv; waitUntil?: (promise: Promise<unknown>) => void };
+
+export async function onRequestPost({ request, env, waitUntil }: SiteFormContext) {
   const gate = checkSiteFormSecret(request.headers, env);
   if (!gate.ok) return json({ ok: false, error_code: gate.error_code, message: gate.message }, { status: gate.status });
 
@@ -64,44 +75,61 @@ export async function onRequestPost({ request, env }: { request: Request; env: S
   const submissionId = text(payload.submission_id);
   const email = text(payload.email).toLowerCase();
 
+  // The sheet writes finish even when the caller stops waiting.
+  const work = save(env, request, payload, proof, submissionId, email);
+  if (typeof waitUntil === 'function') waitUntil(work.catch(() => undefined));
+  return work;
+}
+
+async function save(env: SiteFormIntakeEnv, request: Request, payload: Record<string, unknown>, proof: ProofContext, submissionId: string, email: string) {
   try {
     const guardHash = await submissionHash(submissionId);
-    const guardRows = await readTab(env, 'provider_replay_guard');
-    const alreadySeen = guardRows.some((row) => String(row.provider) === SITE_FORM_PROVIDER && String(row.signature_hash) === guardHash);
+    const guardRows = await readTabColumns(env, 'provider_replay_guard', ['provider', 'signature_hash']);
+    const alreadySeen = guardRows.some(({ record }) => record.provider === SITE_FORM_PROVIDER && record.signature_hash === guardHash);
 
     if (alreadySeen) {
-      const rows = await readTabPhysicalRows(env, 'contacts');
-      const existing = findExistingContact(rows, email, proof);
-      return json({
-        ok: true,
-        contact_id: existing ? String(existing.record.contact_id || '') : '',
-        result: 'duplicate_ignored',
-        submission_id: submissionId
-      });
+      const existing = await findSiteFormContact(env, email, proof);
+      if (existing) {
+        return json({ ok: true, contact_id: existing.record.contact_id || '', result: 'duplicate_ignored', submission_id: submissionId });
+      }
+      // A guard row with no contact: the write was cut off. Save the contact now.
+      console.error('site-form guard row without its contact; writing the contact', JSON.stringify({ submission_id: submissionId }));
     }
-
-    await appendRecord(env, 'provider_replay_guard', {
-      replay_id: `replay_siteform_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
-      created_at: new Date().toISOString(),
-      provider: SITE_FORM_PROVIDER,
-      signature_hash: guardHash,
-      submitted_at: new Date().toISOString(),
-      source_ip: request.headers.get('cf-connecting-ip') || '',
-      status: 'accepted',
-      proof_run_id: proof.isProof ? proof.runId : '',
-      proof_test_id: proof.isProof ? proof.testId : '',
-      proof_fixture: proof.isProof ? 'true' : '',
-      proof_status: proof.isProof ? 'active' : '',
-      proof_created_at: proof.isProof ? new Date().toISOString() : ''
-    });
 
     const written = await upsertSiteFormContact(env, payload, proof);
     if (written.result === 'created' && !proof.isProof) clearMemberCountCache(env.GOOGLE_SHEET_ID);
+
+    // The contact is saved; the guard only stops a retry from writing again, and the email-keyed
+    // upsert already does that. A guard that fails to write is logged, never a failed submission.
+    let guard: 'recorded' | 'already' | 'not_recorded' = alreadySeen ? 'already' : 'recorded';
+    if (!alreadySeen) {
+      try {
+        await appendRecord(env, 'provider_replay_guard', {
+          replay_id: `replay_siteform_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`,
+          created_at: new Date().toISOString(),
+          provider: SITE_FORM_PROVIDER,
+          signature_hash: guardHash,
+          submitted_at: new Date().toISOString(),
+          source_ip: request.headers.get('cf-connecting-ip') || '',
+          status: 'accepted',
+          proof_run_id: proof.isProof ? proof.runId : '',
+          proof_test_id: proof.isProof ? proof.testId : '',
+          proof_fixture: proof.isProof ? 'true' : '',
+          proof_status: proof.isProof ? 'active' : '',
+          proof_created_at: proof.isProof ? new Date().toISOString() : ''
+        });
+      } catch (error) {
+        guard = 'not_recorded';
+        console.error('site-form guard row not written (contact saved)', JSON.stringify({ submission_id: submissionId, error: error instanceof Error ? error.message.slice(0, 200) : 'unknown' }));
+      }
+    }
+
     return json({
       ok: true,
       contact_id: written.contact_id,
-      result: written.result,
+      result: alreadySeen ? 'healed' : written.result,
       submission_id: submissionId,
+      guard,
       proof_fixture: proof.isProof
     });
   } catch (error) {

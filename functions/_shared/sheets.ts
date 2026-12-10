@@ -161,6 +161,54 @@ export async function readTab(env: RuntimeEnv, tab: SheetTab, options: { ensureH
   return rowsToObjects(payload.values || []);
 }
 
+/**
+ * Only the named columns of a tab, as physical rows (row 2 onward), without reading the rest.
+ *
+ * The site-form door used to read every cell of `contacts` (A:ZZ, ~4,800 rows) to find one email;
+ * the caller gave up after 5 s and the row was never written (79 of 141 site-form submissions,
+ * 10 Nov - 9 Dec 2026). Headers are validated first, so a column's letter is its contract position.
+ */
+export async function readTabColumns(env: RuntimeEnv, tab: SheetTab, columns: readonly string[]) {
+  assertSheetsConfigured(env);
+  const token = await getServiceAccountToken(env);
+  await validateTabHeaders(env, token, tab);
+  const headers = TAB_HEADERS[tab] as readonly string[];
+  const params = new URLSearchParams();
+  for (const column of columns) {
+    const index = headers.indexOf(column);
+    if (index < 0) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:unknown_column:${column}`);
+    const letter = columnName(index + 1);
+    params.append('ranges', `${tab}!${letter}2:${letter}`);
+  }
+  params.set('majorDimension', 'COLUMNS');
+  const response = await sheetsFetch(env, token, `values:batchGet?${params.toString()}`);
+  if (!response.ok) throw new Error(`Google Sheets column read failed for ${tab}: ${response.status} ${await response.text()}`);
+  const payload = await response.json() as { valueRanges?: Array<{ values?: string[][] }> };
+  if (!Array.isArray(payload.valueRanges) || payload.valueRanges.length !== columns.length) {
+    throw new Error(`SHEETS_READBACK_STALE:${tab}:column_ranges`);
+  }
+  const cells = payload.valueRanges.map((range) => range.values?.[0] || []);
+  const length = Math.max(0, ...cells.map((column) => column.length));
+  return Array.from({ length }, (_, index) => ({
+    rowNumber: index + 2,
+    record: Object.fromEntries(columns.map((column, k) => [column, String(cells[k][index] ?? '')])) as Record<string, string>
+  }));
+}
+
+/** One physical row as a full record (headers validated), or null when the row is empty. */
+export async function readRowRecord(env: RuntimeEnv, tab: SheetTab, rowNumber: number) {
+  assertSheetsConfigured(env);
+  if (!Number.isInteger(rowNumber) || rowNumber < 2) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:invalid_row_number`);
+  const token = await getServiceAccountToken(env);
+  await validateTabHeaders(env, token, tab);
+  const range = encodeURIComponent(`${tab}!A${rowNumber}:ZZ${rowNumber}`);
+  const response = await sheetsFetch(env, token, `values/${range}`);
+  if (!response.ok) throw new Error(`Google Sheets row read failed for ${tab}: ${response.status} ${await response.text()}`);
+  const payload = await response.json() as { values?: string[][] };
+  const row = payload.values?.[0];
+  return row && row.length ? rowToObject([...TAB_HEADERS[tab]], row) : null;
+}
+
 export async function readTabPhysicalRows(env: RuntimeEnv, tab: SheetTab) {
   assertSheetsConfigured(env);
   const token = await getServiceAccountToken(env);
