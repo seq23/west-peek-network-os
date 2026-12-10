@@ -120,6 +120,17 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       }
       return reply(200, { replies: [] });
     }
+    if (path === '/values:batchGet' && method === 'GET') {
+      // One column per range (`tab!C2:C`), majorDimension COLUMNS, as sheets.ts readTabColumns asks.
+      const valueRanges = url.searchParams.getAll('ranges').map((raw) => {
+        const { tab, startRow, startCol } = parseRange(raw);
+        const rows = state.tabs[tab] || [];
+        const column = rows.slice(startRow - 1).map((r) => (r[startCol - 1] ?? ''));
+        while (column.length && column[column.length - 1] === '') column.pop();
+        return { range: raw, values: url.searchParams.get('majorDimension') === 'COLUMNS' ? [column] : column.map((v) => [v]) };
+      });
+      return reply(200, { valueRanges });
+    }
     const valuesMatch = path.match(/^\/values\/([^:]+)(?::(append|clear))?$/);
     if (valuesMatch) {
       const { tab, startRow, endRow } = parseRange(valuesMatch[1]);
