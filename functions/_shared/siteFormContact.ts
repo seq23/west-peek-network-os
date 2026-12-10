@@ -335,3 +335,13 @@ export function buildSiteFormUpdate(existing: Record<string, string>, payload: R
   };
 }
 
+
+/**
+ * The hourly form watch (join-west-peek-main functions/_lib/lead-watch.mjs) names a lead by this
+ * hash of its email, never the address: SHA-256 hex of `wpv-watch:` + the trimmed, lowercased
+ * email. The same function lives there; tests on both sides pin one known value.
+ */
+export async function contactEmailHash(email: string) {
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(`wpv-watch:${email.trim().toLowerCase()}`));
+  return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
