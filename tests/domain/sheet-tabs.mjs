@@ -6,8 +6,9 @@
  * in by hand. This proves, by what the fake sheet received:
  *   - a missing tab is made with its header row; an existing tab with no cell at all gets the
  *     header row too, and then reads and writes work;
- *   - a tab holding any value (right headers, wrong headers, or data under a blank row 1) is never
- *     written, and wrong headers still fail closed;
+ *   - a tab holding any value (right headers, wrong headers, data under a blank row 1, a value past
+ *     column ZZ, or a formula that displays "") is never written, and wrong headers still fail closed;
+ *   - one blank row 1 over nothing is empty, one row of anything is not;
  *   - a failed read while deciding "empty" throws and writes nothing (unknown is never empty);
  *   - readTabColumns reads only the named columns (correct letters past Z), returns physical row
  *     numbers from 2 with short columns padded, refuses an unknown column before any read, fails
@@ -33,14 +34,17 @@ let sheetNo = 0;
 const envFor = () => ({ GOOGLE_SHEET_ID: `sheet-${++sheetNo}`, GOOGLE_SERVICE_ACCOUNT_EMAIL: 'tabs-test@example.test', GOOGLE_PRIVATE_KEY: privateKey });
 
 function colIndex(letters) { return [...letters].reduce((acc, ch) => acc * 26 + ch.charCodeAt(0) - 64, 0) - 1; }
-/** Cells of `rows` inside an A1 range such as A1:ZZ1, A:ZZ or AB2:AB (rows as arrays). */
-function cut(rows, a1) {
-  const m = a1.match(/^([A-Z]+)(\d*):([A-Z]+)(\d*)$/);
+/** A cell holding a formula and what it displays; Google returns the text only under FORMULA. */
+const formula = (text, shown) => ({ text, shown });
+/** Cells of `rows` inside an A1 range: A1:ZZ1, A:ZZ, AB2:AB, 1:1, or no range for the whole tab. */
+function cut(rows, a1, render = 'FORMATTED_VALUE') {
+  const m = (a1 || ':').match(/^([A-Z]*)(\d*):([A-Z]*)(\d*)$/);
   assert.ok(m, `range shape: ${a1}`);
-  const [c0, c1] = [colIndex(m[1]), colIndex(m[3])];
+  const [c0, c1] = [m[1] ? colIndex(m[1]) : 0, m[3] ? colIndex(m[3]) : Infinity];
   const r0 = m[2] ? Number(m[2]) - 1 : 0;
   const r1 = m[4] ? Number(m[4]) : rows.length;
-  const out = rows.slice(r0, r1).map((row) => (row || []).slice(c0, c1 + 1));
+  const seen = (cell) => cell?.text ? (render === 'FORMULA' ? cell.text : cell.shown) : cell;
+  const out = rows.slice(r0, r1).map((row) => (row || []).slice(c0, c1 + 1).map(seen));
   while (out.length && !out[out.length - 1].some((c) => c !== '' && c != null)) out.pop();
   return out;
 }
@@ -63,7 +67,7 @@ function fakeSheets(env, { tabs = {}, fail = () => false, tokenDown = false, sho
     let call;
     if (rest === '' && method === 'GET') call = { method, kind: 'metadata' };
     else if (rest === ':batchUpdate') call = { method, kind: 'add_tabs', tabs: JSON.parse(init.body).requests.map((r) => r.addSheet.properties.title) };
-    else if (rest === '/values:batchGet') call = { method, kind: 'batch_get', ranges: url.searchParams.getAll('ranges'), dimension: url.searchParams.get('majorDimension') };
+    else if (rest === '/values:batchGet') call = { method, kind: 'batch_get', ranges: url.searchParams.getAll('ranges').map((r) => r.replace(/^'(.*?)'/, '$1')), dimension: url.searchParams.get('majorDimension'), render: url.searchParams.get('valueRenderOption') || undefined };
     else {
       const [tab, a1] = rest.replace(/^\/values\//, '').split('!');
       call = { method, kind: method === 'PUT' ? 'write' : 'read', tab, a1 };
@@ -76,7 +80,7 @@ function fakeSheets(env, { tabs = {}, fail = () => false, tokenDown = false, sho
       const ranges = shortBatch ? call.ranges.slice(1) : call.ranges;
       return reply({ valueRanges: ranges.map((range) => {
         const [t, a1] = range.split('!');
-        const rows = cut(tabs[t], a1);
+        const rows = cut(tabs[t], a1, call.render);
         if (call.dimension !== 'COLUMNS') return { range, values: rows };
         return { range, values: rows.length ? [rows.map((r) => r[0] ?? '')] : [] };
       }) });
@@ -135,8 +139,27 @@ const headerRow = (tab) => [...H[tab]];
   equal(sheet.tabs.form_responses[2][1], 'orphan data under a blank row 1', 'the orphan data is untouched');
   await rejects(withSheet(env, sheet, () => sheets.readTab(env, 'give_take')), /SHEETS_SCHEMA_MISMATCH:give_take/, 'wrong headers still fail closed');
   await rejects(withSheet(env, sheet, () => sheets.readTab(env, 'form_responses')), /SHEETS_SCHEMA_MISMATCH:form_responses/, 'a blank row 1 over data still fails closed');
-  const readsWhole = sheet.log.filter((c) => c.kind === 'batch_get').flatMap((c) => c.ranges).filter((r) => r.endsWith('!A:ZZ'));
-  equal(readsWhole, ['form_responses!A:ZZ'], 'only the tab whose row 1 is blank is read whole');
+  const readsWhole = sheet.log.filter((c) => c.kind === 'batch_get').flatMap((c) => c.ranges).filter((r) => !r.includes('!'));
+  equal(readsWhole, ['form_responses'], 'only the tab whose row 1 is blank is read whole');
+}
+
+// 2b. What looks blank and is not: a value past column ZZ, a formula that displays "", one row of
+// either. And the one-row tab that really is blank still gets its headers.
+const pastZZ = (value) => { const row = Array(colIndex('AAB') + 1).fill(''); row[colIndex('AAB')] = value; return row; };
+for (const [name, rows, isEmpty] of [
+  ['a value past column ZZ in row 1', [pastZZ('kept')], false],
+  ['a value past column ZZ under a blank row 1', [[], pastZZ('kept')], false],
+  ['a formula in row 1 that displays nothing', [[formula('=IF(B1="","",B1)', '')]], false],
+  ['a formula under a blank row 1 that displays nothing', [[], ['', formula('=IFERROR(1/0,"")', '')]], false],
+  ['one row of data and nothing else', [['only row']], false],
+  ['one row of blank cells', [['', '', '']], true]
+]) {
+  const env = envFor();
+  const before = structuredClone(rows);
+  const sheet = fakeSheets(env, { tabs: { forms: [headerRow('forms')], give_take: rows, form_responses: [headerRow('form_responses')] } });
+  const result = await withSheet(env, sheet, () => sheets.createMissingTabs(env, COMMUNITY));
+  equal(result.headed, isEmpty ? ['give_take'] : [], `${name}: ${isEmpty ? 'empty, so headed' : 'not empty'}`);
+  equal(sheet.tabs.give_take, isEmpty ? [headerRow('give_take')] : before, `${name}: ${isEmpty ? 'headers written' : 'left exactly as it was'}`);
 }
 
 // 3. A failed read while deciding "empty" throws and writes nothing.
@@ -144,7 +167,7 @@ for (const failing of ['row one', 'whole tab']) {
   const env = envFor();
   const sheet = fakeSheets(env, {
     tabs: { forms: [headerRow('forms')], give_take: [], form_responses: [headerRow('form_responses')] },
-    fail: (c) => c.kind === 'batch_get' && (failing === 'row one' ? c.ranges.some((r) => r.endsWith('A1:ZZ1')) : c.ranges.some((r) => r.endsWith('!A:ZZ')))
+    fail: (c) => c.kind === 'batch_get' && (failing === 'row one' ? c.ranges.some((r) => r.endsWith('!1:1')) : c.ranges.some((r) => !r.includes('!')))
   });
   await rejects(withSheet(env, sheet, () => sheets.createMissingTabs(env, COMMUNITY)), /SHEETS_EMPTY_TAB_READ_FAILED/, `a failed ${failing} read throws`);
   equal(sheet.writes(), [], `a failed ${failing} read writes nothing`);

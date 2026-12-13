@@ -89,9 +89,10 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
   const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   function parseRange(raw) {
     const range = decodeURIComponent(raw);
-    const [tab, cells = ''] = range.split('!');
-    const m = cells.match(/^([A-Z]+)(\d*):([A-Z]+)(\d*)$/);
-    return { tab, startRow: m && m[2] ? Number(m[2]) : 1, endRow: m && m[4] ? Number(m[4]) : Infinity, startCol: m ? colIndex(m[1]) : 1 };
+    const [name, cells = ''] = range.split('!');
+    const tab = name.replace(/^'(.*)'$/, '$1');
+    const m = cells.match(/^([A-Z]*)(\d*):([A-Z]*)(\d*)$/);
+    return { tab, startRow: m && m[2] ? Number(m[2]) : 1, endRow: m && m[4] ? Number(m[4]) : Infinity, startCol: m && m[1] ? colIndex(m[1]) : 1 };
   }
   async function fetchImpl(input, init = {}) {
     const url = new URL(typeof input === 'string' ? input : input.url);
