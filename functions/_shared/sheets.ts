@@ -155,21 +155,24 @@ export async function createMissingTabs(env: RuntimeEnv, tabs: readonly SheetTab
 }
 
 /**
- * The tabs among `tabs` that hold no value in any cell. Row 1 is read first; only a tab whose row 1
+ * The tabs among `tabs` that hold nothing in any cell. Row 1 is read first; only a tab whose row 1
  * is blank is then read whole, so a tab with data below a blank row 1 is not empty (left to fail
- * closed). A read that fails throws: unknown is never "empty".
+ * closed). Both reads cover every column (a row range and a bare tab name, not A:ZZ) and ask for
+ * formulas, because a formula that shows "" reads as a blank cell by its displayed value. A read
+ * that fails throws: unknown is never "empty".
  */
 async function emptyTabs(env: RuntimeEnv, token: string, tabs: readonly SheetTab[]) {
   const blank = (rows: unknown[][] | undefined) => !(rows || []).some((row) => (row || []).some((cell) => String(cell ?? '').trim() !== ''));
-  const firstRows = await batchGetRanges(env, token, tabs.map((tab) => `${tab}!A1:ZZ1`));
+  const firstRows = await batchGetEntered(env, token, tabs.map((tab) => `'${tab}'!1:1`));
   const rowOneBlank = tabs.filter((_, index) => blank(firstRows[index]));
-  const whole = await batchGetRanges(env, token, rowOneBlank.map((tab) => `${tab}!A:ZZ`));
+  const whole = await batchGetEntered(env, token, rowOneBlank.map((tab) => `'${tab}'`));
   return rowOneBlank.filter((_, index) => blank(whole[index]));
 }
 
-async function batchGetRanges(env: RuntimeEnv, token: string, ranges: readonly string[]) {
+/** What was entered in each range: a formula comes back as its text, never as what it displays. */
+async function batchGetEntered(env: RuntimeEnv, token: string, ranges: readonly string[]) {
   if (!ranges.length) return [] as string[][][];
-  const params = new URLSearchParams();
+  const params = new URLSearchParams({ valueRenderOption: 'FORMULA' });
   for (const range of ranges) params.append('ranges', range);
   const response = await sheetsFetch(env, token, `values:batchGet?${params.toString()}`);
   if (!response.ok) throw new Error(`SHEETS_EMPTY_TAB_READ_FAILED:${response.status}:${await response.text()}`);
