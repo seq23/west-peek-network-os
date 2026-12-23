@@ -11,11 +11,12 @@ for (const fragment of [
   "source: 'event_public_form'",
   "captureType: 'event_registration'",
   "capture_type: 'event_registration'",
-  "review_status: 'event_intake_received'",
-  "human_review_required: 'false'",
+  "'event_intake_received'",
   "execution_allowed: 'false'",
   'profile_id: profile.profile_id',
   'database_write_status: profile.database_write_status',
+  'verifyTurnstile',
+  'countSubmission',
   "appendRecord(env, 'event_attendees', attendee)",
   "appendRecord(env, 'intake_queue', intake)"
 ]) {
@@ -25,13 +26,12 @@ for (const fragment of [
 for (const fragment of [
   "appendRecord(env, 'contacts', contact)",
   "database_write_status: 'created_new_profile'",
-  "database_write_status: 'updated_existing'",
-  'matched_by: \'email\'',
-  'mergeTags',
-  'mergeContext'
+  "database_write_status: 'held_existing_email_for_review'",
+  'matched_by: \'email\''
 ]) {
   assert.ok(profileStore.includes(fragment), `profile store must include ${fragment}`);
 }
+assert.ok(!profileStore.includes("'updated_existing'"), 'a public submission must never update an existing contact (behaviour is proven in event-form-guard.mjs).');
 
 assert.ok(sheets.includes('profile_id'), 'intake_queue headers must include profile_id.');
 assert.ok(sheets.includes('database_write_status'), 'intake_queue headers must include database_write_status.');

@@ -37,7 +37,8 @@ sheet app".
   directly** and update an existing email rather than duplicate it (`functions/_shared/siteFormIntake.ts`).
 - **Canonical columns only.** Writes use the headers in `_sheets_schema_contract.json`; the policy is
   validate-only, no silent header repair. Guard: `npm run validate:sheets-schema-contract`.
-- **No plaintext secrets.** Secrets live in `secrets/network-os.local.env.gpg` and Cloudflare;
+- **No plaintext secrets.** Secrets live in Cloudflare and the local encrypted bundle `secrets/network-os.local.env.gpg`
+  (kept on disk, no longer tracked by git);
   `docs/secrets-and-cloudflare.md` is the procedure. Guard: `npm run validate:secrets`.
 - **The allowlist is configuration in `wrangler.toml`.** Add the plaintext var and deploy BEFORE
   deleting any encrypted secret of the same name, or production locks everyone out (comment in
@@ -139,6 +140,38 @@ It names people and addresses, so it goes to him as a private deliverable, never
    <DELIVERABLES_DIR>/publish-results.md`, which appends its results to the same file. Give and Take opens only
    after that file has no NOT CLEAN line, he has the results, and he approves the privacy words.
 
+## Public event form guard (`/e/<slug>`, 23 Dec 2026 security review)
+
+The public event form is open to anyone with the link, so it is gated before it writes anything:
+
+- **Turnstile switches on when its two keys are set.** Both set: Turnstile is enforced exactly as below. Both unset: the form
+  runs WITHOUT the Turnstile step (no widget, no script), the KV limits and the existing-email review queue still apply, and
+  each request logs the warning `TURNSTILE_NOT_CONFIGURED`. Only one of the two set is a misconfiguration: the form is CLOSED
+  (503) and the log names the missing key. A missing `EVENT_FORM_LIMITS` KV binding always closes the form (503).
+- **Settings in the Cloudflare Pages project (a missing KV binding, or half the Turnstile pair, closes the form: 503, stop
+  `EVENT_FORM_GUARD_NOT_CONFIGURED` in the Function log naming the missing one):** `TURNSTILE_SECRET_KEY` (secret), `TURNSTILE_SITE_KEY` (plain variable; the
+  widget key for `network.joinwestpeek.com`), and a KV namespace bound as `EVENT_FORM_LIMITS` (`wrangler kv namespace create
+  EVENT_FORM_LIMITS`, then bind it in the Pages dashboard or `wrangler.toml` with the real id). The code never invents or
+  prints any of them. Preview and local runs can use Cloudflare's published dummy keys (site `1x00000000000000000000AA`,
+  secret `1x0000000000000000000000000000000AA` passes; `2x0000000000000000000000000000000AA` fails).
+- **Order on a post:** event found, then settings present, then honeypot, then the fields, then the Turnstile check
+  (server-side `siteverify`; unreachable or erroring ends in 503 `EVENT_FORM_TURNSTILE_UNAVAILABLE`, never accepted), then the
+  limits (per IP 20 an hour and 60 a day, 1,000 a day for the whole form, in `EVENT_FORM_LIMITS_POLICY`; over a limit is 429;
+  a KV error is 503 `EVENT_FORM_LIMITS_UNAVAILABLE`). The IP is hashed before it becomes a KV key.
+- **An email that already has a contact is never rewritten from this form.** Anyone can type someone else's address, so the
+  submission is kept in `event_attendees` and `intake_queue` as `pending_human_review` (`database_write_status`
+  `held_existing_email_for_review`) and a person decides. The person typing sees the same thanks page either way.
+- **Test submissions on `/e/<slug>`:** a name that starts with the capitals `TEST` (for example `TEST Ada`) is a test. It never
+  creates or changes a contact, it is stored with `review_status` `archived` (out of the review list and the attendee list,
+  restorable) and `proof_fixture` `true` / `proof_status` `test_submission`, and this form sends no email. If a future change
+  adds an email here, a TEST submission may only email the developer's own inboxes, with TEST in capitals in the subject and
+  body. After a test, leave the archived rows (they are marked) or delete them by id.
+- **Proving the form with Turnstile ON needs a real browser.** A script cannot pass Turnstile and must not try: no
+  bypass secret exists or should be added. Open the page, tick the widget, submit a `TEST` name, and read the two archived
+  rows. A `post-land-check` POST without a token is refused by design once Turnstile is on. While Turnstile is OFF (no keys) a
+  marked TEST post (name starting `TEST`) needs no CAPTCHA and can be scripted.
+- Untracked on purpose: `secrets/*.gpg` and `artifacts/manual-gmail-seeds/` (kept on disk, in `.gitignore`).
+
 ## How to make a change
 1. Branch `work/<slug>` off `main`.
 2. Edit under `src/` or `functions/`. A change to an intake route updates its test in `tests/domain/`
@@ -167,6 +200,7 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | Script | Pins |
 |---|---|
 | `scripts/validate-everything.mjs` | runs every tier1 row of `_repo_validation_matrix.json`; any HARD FAIL fails CI |
+| `tests/domain/event-form-guard.mjs` (in `npm run test:event-database-intake`) | `/e/<slug>`: an existing email's contact is never overwritten, Turnstile and limits fail closed, TEST names stay out of contacts, maintenance writes are formula-escaped |
 | `tests/domain/site-form-intake.mjs` | the site-form door's mapping, secret gate, origin allow-list and update-not-duplicate |
 | `tests/domain/pitch-lab-handoff.mjs` | the Pitch Lab handoff endpoints and their contract docs stay in step |
 | `scripts/sheets/validate-schema-contract.mjs` | writes use canonical sheet headers |

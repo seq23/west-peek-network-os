@@ -54,3 +54,7 @@ id_ed25519
 .idea/
 *.swp
 *~
+
+# Encrypted env bundle and generated Gmail seed runs: kept on disk, never tracked (git history still holds the old copies)
+secrets/*.gpg
+artifacts/manual-gmail-seeds/
