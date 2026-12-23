@@ -1,4 +1,4 @@
-import { appendRecord, readTab, sheetsUnavailable, type RuntimeEnv } from '../_shared/sheets';
+import { appendRecord, readTab, type RuntimeEnv } from '../_shared/sheets';
 import { ensureSelfSubmittedNetworkProfile } from '../_shared/profileStore';
 
 type Context = { request: Request; env: RuntimeEnv; params: { slug: string } };
@@ -11,7 +11,6 @@ export async function onRequestGet({ env, params }: Context) {
     if (!event) return html(pageShell('Event not available', '<p>This West Peek event form is not available.</p>'), 404);
     return html(renderForm(event));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Google Sheets')) return sheetsUnavailable(error);
     return html(pageShell('Event form unavailable', '<p>The event form is temporarily unavailable.</p>'), 503);
   }
 }
@@ -55,7 +54,6 @@ export async function onRequestPost({ request, env, params }: Context) {
     await appendRecord(env, 'intake_queue', intake);
     return html(renderThanks(event));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('Google Sheets')) return sheetsUnavailable(error);
     return html(pageShell('Submission unavailable', '<p>The form could not submit right now. Please try again.</p>'), 503);
   }
 }
