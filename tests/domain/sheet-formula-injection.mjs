@@ -1,9 +1,11 @@
 // A public form value that starts a spreadsheet formula must reach the master sheet as TEXT.
 // Rows are appended with valueInputOption=USER_ENTERED, so "=IMPORTXML(...)" would otherwise run.
-// Run with: node --experimental-strip-types tests/domain/sheet-formula-injection.mjs
+// Registered in `test:site-form-intake` (tier 1, CI). Transpiled like sheet-tabs.mjs: CI runs Node 20.
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { serializeCell } from '../../functions/_shared/sheetCell.ts';
+import { transpile } from './_transpile.mjs';
+
+const { serializeCell } = await transpile(['functions/_shared/sheetCell.ts'], 'sheet-cell-')('functions/_shared/sheetCell.ts');
 
 for (const bad of ['=IMPORTXML("https://evil.example","//a")', '=IMAGE("https://evil.example/x")', '+SUM(1)', '-2+3', '@SUM(1)', '\t=1', '\r=1']) {
   assert.equal(serializeCell(bad), `'${bad}`, `must neutralise ${JSON.stringify(bad)}`);
