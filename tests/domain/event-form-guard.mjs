@@ -5,7 +5,8 @@
  *   - a stranger typing an EXISTING member's email changes nothing about that member's contact; the
  *     submission waits in the review queue (event_attendees + intake_queue, pending_human_review);
  *   - a NEW email still creates its contact;
- *   - no Turnstile secret, site key or KV binding = the form is closed (503), nothing is written;
+ *   - no KV binding, or only ONE of the two Turnstile keys = the form is closed (503), nothing is written;
+ *   - both Turnstile keys unset = the form runs on the KV limits and the review queue, with a named warning;
  *   - a missing, failed or unreachable Turnstile check is refused, nothing is written;
  *   - the per-IP hour, per-IP day and whole-form day limits refuse with 429, nothing is written;
  *   - a KV that errors refuses (503), it never lets the post through;
@@ -74,12 +75,17 @@ function fakeKv({ fail = false, preset = {} } = {}) {
 
 const realFetch = globalThis.fetch;
 const realError = console.error;
+const realWarn = console.warn;
 /** Posts the public form. `turnstile` is what the fake Cloudflare answers: 'pass' | 'fail' | 'down' | 'http500'. */
 async function post({ sheet, env = {}, fields = {}, turnstile = 'pass', token = 'tok-1', ip = '203.0.113.7', kv } = {}) {
   const stops = [];
+  const warnings = [];
+  const calls = { turnstile: 0 };
   console.error = (line) => stops.push(String(line));
+  console.warn = (line) => warnings.push(String(line));
   globalThis.fetch = async (input, init) => {
     if (String(input).startsWith('https://challenges.cloudflare.com/')) {
+      calls.turnstile += 1;
       if (turnstile === 'down') throw new Error('network down');
       if (turnstile === 'http500') return new Response('{}', { status: 500 });
       return new Response(JSON.stringify({ success: turnstile === 'pass' }), { status: 200 });
@@ -94,10 +100,11 @@ async function post({ sheet, env = {}, fields = {}, turnstile = 'pass', token = 
     const request = new Request('https://network.joinwestpeek.com/e/pitch-night', { method: 'POST', headers: { 'cf-connecting-ip': ip }, body });
     const fullEnv = { GOOGLE_SHEET_ID: SHEET_ID, GOOGLE_SERVICE_ACCOUNT_EMAIL: 'form-test@example.test', GOOGLE_PRIVATE_KEY: privateKey, ...SECRETS, EVENT_FORM_LIMITS: kv ?? fakeKv(), ...env };
     const res = await form.onRequestPost({ request, env: fullEnv, params: { slug: 'pitch-night' } });
-    return { status: res.status, text: await res.text(), stops };
+    return { status: res.status, text: await res.text(), stops, warnings, calls };
   } finally {
     globalThis.fetch = realFetch;
     console.error = realError;
+    console.warn = realWarn;
   }
 }
 const noWrites = (sheet, why) => equal(sheet.writes.length, 0, `${why}: nothing was written to the sheet (saw ${JSON.stringify(sheet.writes)})`);
@@ -135,14 +142,75 @@ const MEMBER = { contact_id: 'c_member', email: 'member@example.test', full_name
   equal(sheet.recordsOf('intake_queue')[0].profile_id, contacts[1].contact_id, 'the intake row links to the new contact');
 }
 
-// 3. Turnstile: secret, site key or KV missing = closed (503), no write, a named stop.
-for (const missing of ['TURNSTILE_SECRET_KEY', 'TURNSTILE_SITE_KEY', 'EVENT_FORM_LIMITS']) {
+async function get(env = {}) {
+  const warnings = [];
+  console.warn = (line) => warnings.push(String(line));
+  console.error = () => {};
+  globalThis.fetch = async (input, init) => sheetFor.fetchStub(input, init);
+  const sheetFor = fakeSheets();
+  try {
+    const fullEnv = { GOOGLE_SHEET_ID: SHEET_ID, GOOGLE_SERVICE_ACCOUNT_EMAIL: 'form-test@example.test', GOOGLE_PRIVATE_KEY: privateKey, ...SECRETS, EVENT_FORM_LIMITS: fakeKv(), ...env };
+    const res = await form.onRequestGet({ request: new Request('https://network.joinwestpeek.com/e/pitch-night'), env: fullEnv, params: { slug: 'pitch-night' } });
+    return { status: res.status, text: await res.text(), warnings };
+  } finally {
+    globalThis.fetch = realFetch; console.error = realError; console.warn = realWarn;
+  }
+}
+
+// 3. Missing KV, or only ONE of the two Turnstile keys = closed (503), no write, a named stop.
+for (const [label, env, named] of [
+  ['EVENT_FORM_LIMITS missing', { EVENT_FORM_LIMITS: null }, 'EVENT_FORM_LIMITS'],
+  ['TURNSTILE_SITE_KEY set without its secret', { TURNSTILE_SECRET_KEY: undefined }, 'TURNSTILE_SECRET_KEY'],
+  ['TURNSTILE_SECRET_KEY set without its site key', { TURNSTILE_SITE_KEY: undefined }, 'TURNSTILE_SITE_KEY'],
+  ['both Turnstile keys unset AND KV missing', { TURNSTILE_SECRET_KEY: undefined, TURNSTILE_SITE_KEY: undefined, EVENT_FORM_LIMITS: null }, 'EVENT_FORM_LIMITS']
+]) {
   const sheet = fakeSheets();
-  const res = await post({ sheet, env: { [missing]: undefined } });
-  equal(res.status, 503, `${missing} missing: the form is closed`);
-  noWrites(sheet, `${missing} missing`);
-  ok(res.stops.some((s) => s.startsWith(guardMod.STOP_NOT_CONFIGURED) && s.includes(missing)), `${missing} missing: the named stop ${guardMod.STOP_NOT_CONFIGURED} is logged with the name`);
+  const res = await post({ sheet, env, kv: undefined });
+  equal(res.status, 503, `${label}: the form is closed`);
+  noWrites(sheet, label);
+  equal(res.calls.turnstile, 0, `${label}: Cloudflare is not asked`);
+  ok(res.stops.some((s) => s.startsWith(guardMod.STOP_NOT_CONFIGURED) && s.includes(named)), `${label}: the named stop ${guardMod.STOP_NOT_CONFIGURED} is logged with ${named}`);
   ok(!res.text.includes(SECRETS.TURNSTILE_SECRET_KEY), 'the secret never reaches the page');
+  const page = await get(env);
+  equal(page.status, 503, `${label}: the page is closed too`);
+}
+
+// 3b. Both Turnstile keys unset (KV bound): the form runs on the limits and the review queue, with a named warning.
+{
+  const off = { TURNSTILE_SECRET_KEY: undefined, TURNSTILE_SITE_KEY: undefined };
+  const sheet = fakeSheets({ contacts: [MEMBER] });
+  const before = JSON.stringify(sheet.tabs.contacts);
+  const res = await post({ sheet, env: off, token: null, fields: { name: 'Mallory Stranger', email: 'member@example.test' } });
+  equal(res.status, 200, 'Turnstile off: a post without any token is accepted');
+  equal(res.calls.turnstile, 0, 'Turnstile off: Cloudflare is never asked');
+  equal(res.warnings.filter((w) => w.startsWith(guardMod.WARN_TURNSTILE_NOT_CONFIGURED)).length, 1, 'Turnstile off: TURNSTILE_NOT_CONFIGURED is warned exactly once per request');
+  equal(JSON.stringify(sheet.tabs.contacts), before, 'Turnstile off: an existing email still never touches the contact');
+  equal(sheet.recordsOf('intake_queue')[0].review_status, 'pending_human_review', 'Turnstile off: an existing email still waits for a person');
+
+  const fresh = await post({ sheet: fakeSheets(), env: off, token: null });
+  equal(fresh.status, 200, 'Turnstile off: a new person is accepted');
+
+  const limitSheet = fakeSheets();
+  const limited = await post({ sheet: limitSheet, env: off, token: null, kv: fakeKv({ preset: { [`evt:all:d:${new Date().toISOString().slice(0, 10)}`]: String(guardMod.EVENT_FORM_LIMITS_POLICY.perDay) } }) });
+  equal(limited.status, 429, 'Turnstile off: the whole-form day limit still refuses (429)');
+  noWrites(limitSheet, 'Turnstile off, limit hit');
+
+  const down = await post({ sheet: fakeSheets(), env: off, token: null, kv: fakeKv({ fail: true }) });
+  equal(down.status, 503, 'Turnstile off: a failing KV still refuses (503)');
+
+  const page = await get(off);
+  equal(page.status, 200, 'Turnstile off: the form page opens');
+  ok(!page.text.includes('cf-turnstile') && !page.text.includes('challenges.cloudflare.com'), 'Turnstile off: no widget and no Cloudflare script on the page');
+  equal(page.warnings.filter((w) => w.startsWith(guardMod.WARN_TURNSTILE_NOT_CONFIGURED)).length, 1, 'Turnstile off: the page request warns once too');
+}
+
+// 3c. Both keys set: Turnstile is enforced and the widget shows.
+{
+  const page = await get({});
+  ok(page.text.includes('cf-turnstile') && page.text.includes('site-key-under-test'), 'Turnstile on: the widget is on the page with the site key');
+  equal(page.warnings.length, 0, 'Turnstile on: no TURNSTILE_NOT_CONFIGURED warning');
+  const res = await post({ sheet: fakeSheets(), token: null });
+  equal(res.status, 400, 'Turnstile on: a post with no token is still refused');
 }
 
 // 4. A missing, failed or unreachable check is refused.

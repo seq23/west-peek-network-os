@@ -144,8 +144,12 @@ It names people and addresses, so it goes to him as a private deliverable, never
 
 The public event form is open to anyone with the link, so it is gated before it writes anything:
 
-- **Needs three settings in the Cloudflare Pages project, or the form stays CLOSED (503, stop `EVENT_FORM_GUARD_NOT_CONFIGURED`
-  in the Function log naming the missing one):** `TURNSTILE_SECRET_KEY` (secret), `TURNSTILE_SITE_KEY` (plain variable; the
+- **Turnstile switches on when its two keys are set.** Both set: Turnstile is enforced exactly as below. Both unset: the form
+  runs WITHOUT the Turnstile step (no widget, no script), the KV limits and the existing-email review queue still apply, and
+  each request logs the warning `TURNSTILE_NOT_CONFIGURED`. Only one of the two set is a misconfiguration: the form is CLOSED
+  (503) and the log names the missing key. A missing `EVENT_FORM_LIMITS` KV binding always closes the form (503).
+- **Settings in the Cloudflare Pages project (a missing KV binding, or half the Turnstile pair, closes the form: 503, stop
+  `EVENT_FORM_GUARD_NOT_CONFIGURED` in the Function log naming the missing one):** `TURNSTILE_SECRET_KEY` (secret), `TURNSTILE_SITE_KEY` (plain variable; the
   widget key for `network.joinwestpeek.com`), and a KV namespace bound as `EVENT_FORM_LIMITS` (`wrangler kv namespace create
   EVENT_FORM_LIMITS`, then bind it in the Pages dashboard or `wrangler.toml` with the real id). The code never invents or
   prints any of them. Preview and local runs can use Cloudflare's published dummy keys (site `1x00000000000000000000AA`,
@@ -162,9 +166,10 @@ The public event form is open to anyone with the link, so it is gated before it 
   restorable) and `proof_fixture` `true` / `proof_status` `test_submission`, and this form sends no email. If a future change
   adds an email here, a TEST submission may only email the developer's own inboxes, with TEST in capitals in the subject and
   body. After a test, leave the archived rows (they are marked) or delete them by id.
-- **Proving the form on preview or production needs a real browser.** A script cannot pass Turnstile and must not try: no
+- **Proving the form with Turnstile ON needs a real browser.** A script cannot pass Turnstile and must not try: no
   bypass secret exists or should be added. Open the page, tick the widget, submit a `TEST` name, and read the two archived
-  rows. A `post-land-check` POST without a token is refused by design until a browser proof is recorded.
+  rows. A `post-land-check` POST without a token is refused by design once Turnstile is on. While Turnstile is OFF (no keys) a
+  marked TEST post (name starting `TEST`) needs no CAPTCHA and can be scripted.
 - Untracked on purpose: `secrets/*.gpg` and `artifacts/manual-gmail-seeds/` (kept on disk, in `.gitignore`).
 
 ## How to make a change

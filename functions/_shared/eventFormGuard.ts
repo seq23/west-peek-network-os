@@ -1,6 +1,7 @@
 /**
  * The public event form (/e/<slug>) takes a post from anyone on the internet, so before anything is
- * written it must prove a real browser is posting (Cloudflare Turnstile, checked server side) and
+ * written it must prove a real browser is posting (Cloudflare Turnstile, checked server side, once its
+ * two keys are set; until then the limits and the review queue alone guard it) and
  * stay under per-IP and per-day limits kept in a Cloudflare KV namespace.
  *
  * Every part FAILS CLOSED, the same as west-peek-pitch-lab's lead guard (its PR 19): a missing secret,
@@ -42,11 +43,23 @@ function kvBound(env: EventFormGuardEnv) {
   return Boolean(kv) && typeof kv!.get === 'function' && typeof kv!.put === 'function';
 }
 
+/**
+ * Turnstile switches on when its two keys are set. Both set = enforced; both unset = the form runs on
+ * the KV limits and the existing-email review queue alone (a named warning is logged, no widget); one
+ * set without the other is a misconfiguration and closes the form.
+ */
+export const WARN_TURNSTILE_NOT_CONFIGURED = 'TURNSTILE_NOT_CONFIGURED';
+export function turnstileEnabled(env: EventFormGuardEnv) {
+  return Boolean(text(env?.TURNSTILE_SECRET_KEY)) && Boolean(text(env?.TURNSTILE_SITE_KEY));
+}
+
 /** What is missing, by name, so the log line and the runbook say exactly what to set. Empty = ready. */
 export function missingGuardConfig(env: EventFormGuardEnv): string[] {
   const missing: string[] = [];
-  if (!text(env?.TURNSTILE_SECRET_KEY)) missing.push('TURNSTILE_SECRET_KEY');
-  if (!text(env?.TURNSTILE_SITE_KEY)) missing.push('TURNSTILE_SITE_KEY');
+  const secret = Boolean(text(env?.TURNSTILE_SECRET_KEY));
+  const site = Boolean(text(env?.TURNSTILE_SITE_KEY));
+  if (secret && !site) missing.push('TURNSTILE_SITE_KEY');
+  if (site && !secret) missing.push('TURNSTILE_SECRET_KEY');
   if (!kvBound(env)) missing.push('EVENT_FORM_LIMITS');
   return missing;
 }
