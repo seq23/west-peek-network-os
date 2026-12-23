@@ -1,6 +1,7 @@
 import { json } from '../../../_shared/json';
 import { requireAuthenticatedUser, type AuthEnv } from '../../../_shared/auth';
 import { TAB_HEADERS, type RuntimeEnv } from '../../../_shared/sheets';
+import { serializeCell } from '../../../_shared/sheetCell';
 
 type Env = RuntimeEnv & AuthEnv;
 
@@ -137,8 +138,8 @@ function classifyMaintenanceError(detail: string) {
 }
 
 
-async function batchWriteCells(env: Env, token: string, tab: string, updates: Array<{ cell: string; value: string }>) {
-  const data = updates.map((update) => ({ range: `${tab}!${update.cell}`, values: [[update.value]] }));
+export async function batchWriteCells(env: Env, token: string, tab: string, updates: Array<{ cell: string; value: string }>) {
+  const data = updates.map((update) => ({ range: `${tab}!${update.cell}`, values: [[serializeCell(update.value)]] }));
   const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}/values:batchUpdate`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
@@ -308,11 +309,11 @@ async function writeValues(env: Env, token: string, range: string, values: strin
   if (!response.ok) throw new Error(`Write failed for ${range}: ${response.status} ${await response.text()}`);
 }
 
-async function appendValues(env: Env, token: string, range: string, values: string[][]) {
+export async function appendValues(env: Env, token: string, range: string, values: string[][]) {
   const response = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}/values/${encodeURIComponent(range)}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
     method: 'POST',
     headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ values })
+    body: JSON.stringify({ values: values.map((row) => row.map(serializeCell)) })
   });
   if (!response.ok) throw new Error(`Append failed for ${range}: ${response.status} ${await response.text()}`);
 }

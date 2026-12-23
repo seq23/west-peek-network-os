@@ -25,7 +25,7 @@
     "test:e2e:local-headed": "PLAYWRIGHT_HEADED=1 playwright test tests/e2e/master-gauntlet.spec.ts tests/e2e/network-os.spec.ts --headed --trace on --workers=1",
     "test:e2e:master-gauntlet": "playwright test tests/e2e/master-gauntlet.spec.ts --trace on --workers=1",
     "test:e2e:maxdepth": "playwright test tests/e2e/network-os.spec.ts --trace on --workers=1",
-    "test:event-database-intake": "node tests/domain/event-database-intake.mjs",
+    "test:event-database-intake": "node tests/domain/event-database-intake.mjs && node tests/domain/event-form-guard.mjs",
     "test:everything": "npm run validate:predeploy:full",
     "test:pitchlab-handoff": "node tests/domain/pitch-lab-handoff.mjs",
     "test:pitchlab-profile-lead": "node tests/domain/pitch-lab-profile-lead.mjs",

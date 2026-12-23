@@ -13,7 +13,6 @@
     ".env.preview.example",
     ".env.production.example",
     ".env.test.example",
-    "secrets/network-os.local.env.gpg",
     ".github/workflows/validate.yml",
     "scripts/tier4_ai_helper_approval_live.mjs",
     "tests/integration/critical-ui-data-flow.mjs",

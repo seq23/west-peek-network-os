@@ -22,6 +22,8 @@ Required production runtime variables include:
 - `APP_BASE_URL`
 - `PITCH_LAB_SHARED_SECRET`
 - `WP_NETWORK_OS_INTAKE_SECRET`
+- `TURNSTILE_SECRET_KEY` (secret) and `TURNSTILE_SITE_KEY` (plain variable): the public event form `/e/<slug>` stays closed without them
+- `EVENT_FORM_LIMITS`: a KV namespace binding (not a variable) for that form's rate limits; the form stays closed without it (RUNBOOK.md, "Public event form guard")
 
 Optional provider variables include:
 
