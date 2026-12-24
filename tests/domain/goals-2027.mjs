@@ -57,6 +57,12 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq((await call('GET', '/api/goals-2027', undefined, { secret: false })).status, 401, 'the view needs a sign-in');
   eq((await call('GET', '/api/goals-2027', undefined, { secret: SECRET })).status, 401, 'the site secret does not open the view');
   eq((await call('POST', '/api/goals-2027', { goal_id: 'x', wall_status: 'hidden' }, { secret: SECRET })).status, 401, 'the site secret cannot change the wall');
+  // The view keeps its own lock: each handler refuses even if the middleware ever let the path through.
+  for (const method of ['GET', 'POST']) {
+    const request = new Request('https://network.joinwestpeek.com/api/goals-2027', { method });
+    const direct = await fns.routes[`${method} /api/goals-2027`]({ request, env: world.env, params: {} });
+    eq(direct.status, 401, `the view refuses on its own without a sign-in (${method})`);
+  }
   eq(rowsOf('goals_2027').length, 0, 'nothing saved by a refused call');
 }
 
