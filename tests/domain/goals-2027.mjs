@@ -169,6 +169,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   await submit({ email: 'leaver@example.com', goal: 'Remove me goal' });
   const removed = await signedIn({ action: 'remove_person', email: 'leaver@example.com', confirm: 'leaver@example.com' });
   eq(removed.status, 200, 'remove person answers 200');
+  eq(removed.data.deleted.goals_2027, 1, 'the operator is told the goal was deleted');
   ok(!rowsOf('goals_2027').some((r) => r.email === 'leaver@example.com'), 'their goal row is gone');
   ok(rowsOf('goals_2027').some((r) => r.test), 'TEST rows exist before the clear');
   const cleared = await signedIn({ action: 'clear_test' });
