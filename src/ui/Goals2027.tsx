@@ -33,7 +33,7 @@ export function Goals2027Page() {
 
   const people = goals || [];
   return <div>
-    <Header eyebrow="2027 Goals" title="Who is working toward what" subtitle="Everyone who added a goal at joinwestpeek.com/nye, newest first. Each person is also on their member record in Contacts." />
+    <Header eyebrow="2027 Goals" title="Who is working toward what" subtitle="Everyone who added a goal at joinwestpeek.com/nye, newest first. Each person also has a member record in West Peek Network." />
     {status && <div className="notice" role="status" aria-live="polite" style={{ marginBottom: 16 }}>{status}</div>}
     {error && <div className="notice error-notice" role="alert" style={{ marginBottom: 16 }}>{error} <button className="btn" type="button" onClick={() => void load()}>Try again</button></div>}
     {goals === null && !error && <div className="card" aria-busy="true"><p className="muted">Loading goals from the master network sheet…</p></div>}
@@ -47,7 +47,7 @@ export function Goals2027Page() {
       </div>
       <p>{g.goal}</p>
       <p className="muted">{g.intro_opt_in === 'yes' ? 'Open to introductions.' : 'Did not ask for introductions.'} {g.wall_status === 'shown' ? `On the public wall as "${g.label}".` : g.wall_status === 'held' ? 'Not on the public wall yet: not screened.' : 'Taken off the public wall.'}</p>
-      <button className="btn" type="button" disabled={busy === g.goal_id} onClick={() => void toggle(g)} aria-label={`${g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}: ${g.name}`}>{g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}</button>
+      <div className="action-footer"><button className="btn" type="button" disabled={busy === g.goal_id} onClick={() => void toggle(g)} aria-label={`${g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}: ${g.name}`}>{g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}</button></div>
     </article>)}</div>}
   </div>;
 }

@@ -86,7 +86,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   const contact = await upsertSiteFormContact(env, {
     email: goal.email, name: goal.name, host, form: GOALS_FORM, submission_id: submissionId,
     goal_2027: goal.goal, city: goal.city, describes_themselves_as: goal.describe, open_to_intros: goal.intro_opt_in ? 'yes' : 'no'
-  }, { isProof: false, runId: '' }, { newContactTags, onlyUpdateTagged: goal.test ? 'TEST' : '' });
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags, onlyUpdateTagged: goal.test ? 'TEST' : '' });
   if (contact.result === 'created') clearMemberCountCache(env.GOOGLE_SHEET_ID);
 
   const now = new Date().toISOString();
