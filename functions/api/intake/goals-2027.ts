@@ -1,0 +1,45 @@
+/**
+ * The joinwestpeek.com/nye door (server to server, shared secret, no session).
+ *   GET  [?include_test=1]  ->  { ok, count, goals: [{ goal_id, goal, label }] }   the public wall
+ *   POST { submission_id, host, name, email, city, describe, goal, wall_name, intro_opt_in,
+ *          wall_status, test }  ->  { ok, card: { goal_id, goal, label }, wall_status }
+ * The POST saves the guest as a community member with the goal on that record (_shared/goals.ts).
+ * A failed save is a 503 and never "ok".
+ */
+import { s } from '../../_shared/community';
+import { doorGate, json, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { GOALS_TAB, prepareGoals, saveGoal, wallView } from '../../_shared/goals';
+import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
+
+export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
+  const refused = doorGate(request, env);
+  if (refused) return refused;
+  let payload: Record<string, unknown>;
+  try { payload = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error_code: 'invalid_json' }, { status: 400 }); }
+  if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return json({ ok: false, error_code: 'invalid_json' }, { status: 400 });
+  const submissionId = s(payload.submission_id) || s(request.headers.get(SITE_FORM_SUBMISSION_ID_HEADER));
+  if (!submissionId) return json({ ok: false, error_code: 'missing_submission_id' }, { status: 400 });
+  try {
+    const saved = await saveGoal(env, payload, submissionId);
+    if (!saved.ok) return json({ ok: false, error_code: saved.error_code }, { status: saved.status });
+    return json({ ok: true, result: saved.result, card: saved.card, wall_status: saved.wall_status });
+  } catch (error) {
+    return storeUnavailable(error);
+  }
+}
+
+export async function onRequestGet({ request, env }: { request: Request; env: CommunityEnv }) {
+  const refused = doorGate(request, env);
+  if (refused) return refused;
+  try {
+    await prepareGoals(env);
+    const records = (await rows(env, GOALS_TAB)).map((r) => r.record);
+    return json({ ok: true, ...wallView(records, new URL(request.url).searchParams.get('include_test') === '1') });
+  } catch (error) {
+    return storeUnavailable(error);
+  }
+}
+
+export async function onRequest() {
+  return json({ ok: false, error_code: 'method_not_allowed' }, { status: 405 });
+}

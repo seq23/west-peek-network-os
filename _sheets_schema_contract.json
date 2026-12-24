@@ -1003,6 +1003,29 @@
         "words": "Form answers: keep 24 months after a form closes, then delete."
       }
     },
+    "goals_2027": {
+      "schema_version": 1,
+      "headers": [
+        "goal_id",
+        "created_at",
+        "updated_at",
+        "submission_id",
+        "contact_id",
+        "host",
+        "name",
+        "email",
+        "city",
+        "describe",
+        "goal",
+        "wall_name",
+        "intro_opt_in",
+        "wall_status",
+        "test"
+      ],
+      "append_behavior": "validate_exact_headers_map_by_name_append_then_readback_unique_key",
+      "update_behavior": "explicit_only_no_implicit_header_or_schema_mutation",
+      "created_by": "createMissingTabs (functions/_shared/sheets.ts) when absent; never alters an existing tab"
+    },
     "give_take": {
       "schema_version": 1,
       "headers": [

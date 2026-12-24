@@ -9,6 +9,9 @@ const PUBLIC_PREFIXES = [
   '/api/session',
   '/api/intake/pitch-lab',
   '/api/intake/pitch-lab-profile',
+  // joinwestpeek.com/nye, server to server with the shared secret (functions/api/intake/goals-2027.ts).
+  // The partners' view at /api/goals-2027 is NOT here: it needs a sign-in.
+  '/api/intake/goals-2027',
   // The sheet door for every West Peek website form (functions/api/intake/
   // site-form.ts). It is called server-to-server by functions/api/lead.js in
   // join-west-peek-main with the shared secret as its gate - there is no
