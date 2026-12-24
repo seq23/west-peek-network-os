@@ -26,6 +26,9 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 const post = <T,>(url: string, body: unknown) => call<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
 export type FormTemplate = { title: string; slug: string; intro: string; kind: 'standard' | 'update'; questions: Array<Partial<Question> & { id: string; type: QuestionType; label: string }> };
+export type GoalEntry = { goal_id: string; created_at: string; name: string; email: string; city: string; describe: string; goal: string; label: string; intro_opt_in: string; wall_status: 'shown' | 'held' | 'hidden'; test: string; contact_id: string };
+export const listGoals = () => call<{ goals: GoalEntry[] }>('/api/goals-2027');
+export const setGoalWall = (goal_id: string, wall_status: 'shown' | 'hidden') => post<{ wall_status: string }>('/api/goals-2027', { goal_id, wall_status });
 export const listForms = () => call<{ forms: FormSummary[]; retention: Retention; update_template: FormTemplate }>('/api/forms');
 export const saveForm = (form: Partial<FormSummary> & { expected_updated_at?: string }) => post<{ form_id: string; updated_at: string; created?: boolean }>('/api/forms', form);
 export const setFormStatus = (form_id: string, action: 'publish' | 'close' | 'reopen') => post<{ status: string }>('/api/forms/status', { form_id, action });

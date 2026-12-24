@@ -1141,6 +1141,18 @@
       "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked."
     },
     {
+      "name": "2027 goals wall",
+      "command": "npm run test:goals",
+      "tier": "tier1",
+      "category": "integration contract",
+      "severity": "HARD FAIL",
+      "productionRisk": "a goal submission lost, an email on the public wall, or a TEST submission rewriting a real member",
+      "proofLayer": "INTEGRATION TESTS PASSED",
+      "doesNotProve": "deployed Network OS, live sheet write, Google sign-in, or the joinwestpeek.com/nye page",
+      "blockerPolicy": "Blocks selected lifecycle stage due to security, data, build, critical journey, cleanup, or artifact risk.",
+      "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked."
+    },
+    {
       "name": "forms and give and take",
       "command": "npm run test:community",
       "tier": "tier1",

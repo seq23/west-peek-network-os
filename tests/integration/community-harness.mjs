@@ -67,7 +67,11 @@ export async function loadFunctions() {
       'POST /api/contacts/create': (await load('functions/api/contacts/create.mjs')).onRequestPost,
       'POST /api/contacts/status': (await load('functions/api/contacts/status.mjs')).onRequestPost,
       'POST /api/intake/review': (await load('functions/api/intake/review.mjs')).onRequestPost,
-      'GET /api/session': (await load('functions/api/session.mjs')).onRequest
+      'GET /api/session': (await load('functions/api/session.mjs')).onRequest,
+      'GET /api/intake/goals-2027': (await load('functions/api/intake/goals-2027.mjs')).onRequestGet,
+      'POST /api/intake/goals-2027': (await load('functions/api/intake/goals-2027.mjs')).onRequestPost,
+      'GET /api/goals-2027': (await load('functions/api/goals-2027.mjs')).onRequestGet,
+      'POST /api/goals-2027': (await load('functions/api/goals-2027.mjs')).onRequestPost
     }
   };
 }

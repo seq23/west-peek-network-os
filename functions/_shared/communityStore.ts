@@ -60,7 +60,7 @@ export function answerLines(answers: Answer[]) {
  * bottom-up in one batch per tab, so a delete never shifts the next one. Contacts are never
  * touched: "Keep the person's contact in the network list."
  */
-export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: string[]; gtIds?: string[]; intakeIds?: string[]; contactIds?: string[]; formIds?: string[] }) {
+export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: string[]; gtIds?: string[]; intakeIds?: string[]; contactIds?: string[]; formIds?: string[]; goalIds?: string[] }) {
   const responseIds = new Set(pick.responseIds || []);
   const gtIds = new Set(pick.gtIds || []);
   const contactIds = new Set(pick.contactIds || []);
@@ -74,6 +74,12 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
   if (doomedGt.length) await deletePhysicalRows(env, 'give_take', doomedGt.map((r) => r.rowNumber));
   if (doomedIntake.length) await deletePhysicalRows(env, 'intake_queue', doomedIntake.map((r) => r.rowNumber));
   const out: Record<string, number> = { form_responses: doomedResponses.length, give_take: doomedGt.length, intake_queue: doomedIntake.length };
+  const goalIds = new Set(pick.goalIds || []);
+  if (goalIds.size) {
+    const doomed = (await rows(env, 'goals_2027')).filter((r) => goalIds.has(s(r.record.goal_id)));
+    if (doomed.length) await deletePhysicalRows(env, 'goals_2027', doomed.map((r) => r.rowNumber));
+    out.goals_2027 = doomed.length;
+  }
   // Only the named-test-entry clear (contacts) and the retention proof (its own TEST forms) pass these.
   if (contactIds.size) {
     const doomed = (await rows(env, 'contacts')).filter((r) => contactIds.has(s(r.record.contact_id)));
@@ -126,8 +132,10 @@ export async function retentionQuietly(env: RuntimeEnv) {
 
 /** Every TEST entry (the end-to-end test's fake answers, asks and offers), with its intake items. */
 export async function clearTestEntries(env: RuntimeEnv) {
-  const [responses, giveTake] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take')]);
+  await createMissingTabs(env, ['goals_2027']);
+  const [responses, giveTake, goals] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027')]);
   return deleteRecords(env, {
+    goalIds: goals.filter((r) => truthy(r.record.test)).map((r) => s(r.record.goal_id)),
     responseIds: responses.filter((r) => truthy(r.record.test)).map((r) => s(r.record.response_id)),
     gtIds: giveTake.filter((r) => truthy(r.record.test)).map((r) => s(r.record.gt_id))
   });
@@ -136,8 +144,10 @@ export async function clearTestEntries(env: RuntimeEnv) {
 /** "When someone emails asking to be removed": every answer, ask and offer from that address. */
 export async function removePerson(env: RuntimeEnv, email: string) {
   const address = email.trim().toLowerCase();
-  const [responses, giveTake] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take')]);
+  await createMissingTabs(env, ['goals_2027']);
+  const [responses, giveTake, goals] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027')]);
   return deleteRecords(env, {
+    goalIds: goals.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.goal_id)),
     responseIds: responses.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.response_id)),
     gtIds: giveTake.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.gt_id))
   });

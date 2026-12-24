@@ -10,6 +10,7 @@ import { EventsPage } from './Events';
 import { NetworkPage } from './Network';
 import { Introductions } from './Introductions';
 import { FormsPage } from './Forms';
+import { Goals2027Page } from './Goals2027';
 import { GiveTakePage } from './GiveTake';
 import { friendlyWhen, humanize, relativeWhen } from './format';
 import { clippedText, displayText } from './text';
@@ -18,7 +19,7 @@ import { createSheetContact, createSheetIntake, decideSheetApproval, fetchSheetS
 import type { AiSuggestionRecord, ApprovalRecord, ContactRecord, DealFlowProspect, IntakeRecord, NotificationRecord, Owner, RelationshipTouch, TouchMethod } from '../domain/types';
 import { HANDWRITTEN_VENDORS, type HandwrittenVendor } from '../domain/handwrittenVendors';
 
-type Page = 'dashboard' | 'instructions' | 'events' | 'forms' | 'give_take' | 'add' | 'introductions' | 'intake' | 'contacts' | 'touches' | 'approvals' | 'notifications' | 'ai' | 'settings';
+type Page = 'dashboard' | 'instructions' | 'events' | 'forms' | 'goals_2027' | 'give_take' | 'add' | 'introductions' | 'intake' | 'contacts' | 'touches' | 'approvals' | 'notifications' | 'ai' | 'settings';
 
 const navItems: Array<{ page: Page; label: string; icon: React.ReactNode }> = [
   { page: 'dashboard', label: 'Dashboard', icon: <Home size={17} /> },
@@ -26,6 +27,7 @@ const navItems: Array<{ page: Page; label: string; icon: React.ReactNode }> = [
   { page: 'introductions', label: 'Introductions', icon: <UserRoundPlus size={17} /> },
   { page: 'events', label: 'Events', icon: <CalendarDays size={17} /> },
   { page: 'forms', label: 'Forms', icon: <ClipboardList size={17} /> },
+  { page: 'goals_2027', label: '2027 Goals', icon: <Sparkles size={17} /> },
   { page: 'give_take', label: 'Give & Take', icon: <Handshake size={17} /> },
   { page: 'add', label: 'Add Person', icon: <Plus size={17} /> },
   { page: 'intake', label: 'Intake Queue', icon: <Inbox size={17} /> },
@@ -294,6 +296,7 @@ export function App() {
           gmailOauthCapturedAt: oauthStatus.token_captured_at
         }} gmailSyncControl={<GmailSyncControl authenticated={session.authenticated} compact onRefresh={() => reloadSheetsSnapshot('Gmail sync complete. Intake Queue refreshed.', true)} />} />}
         {page === 'instructions' && <Instructions />}
+        {page === 'goals_2027' && <Goals2027Page />}
         {page === 'forms' && <FormsPage openIntake={() => { setPage('intake'); void reloadSheetsSnapshot(undefined, true); }} />}
         {page === 'give_take' && <GiveTakePage />}
         {page === 'events' && <EventsPage events={data.events} attendees={data.eventAttendees} onAttendeeLifecycle={(id, action) => { void handleLifecycle('event_attendee', id, action); }} onSaved={(nextMessage) => void reloadSheetsSnapshot(nextMessage || 'Event data saved to Google Sheets.')} />}

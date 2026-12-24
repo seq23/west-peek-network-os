@@ -2027,6 +2027,24 @@
       "blockerPolicy": "Noncritical validator; visible but nonblocking unless evidence promotes severity."
     },
     {
+      "script": "test:goals",
+      "command": "node tests/domain/goals-2027.mjs",
+      "status": "ACTIVE",
+      "admission": "direct_matrix_row",
+      "parentOrMatrixAuthority": "test:community",
+      "category": "unit_integration",
+      "severity": "HARD FAIL",
+      "productionRisk": "A 2027 goal saved without a member record; an email on the public goal wall; an unscreened goal shown to others; a TEST submission rewriting a real member; a failed save answering ok.",
+      "whatItProves": "Runs the shipping middleware and the 2027 goals door and view (transpiled) against an in-memory Google Sheet: secret and session gates, tab creation, member create and link, replay safety, wall and count rules, partner hide, removal and TEST clear, and Sheets outages.",
+      "whatItDoesNotProve": "Does not prove a deployed Network OS, a live Google Sheets write, Google sign-in, or the joinwestpeek.com/nye page.",
+      "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked.",
+      "ownerDecisionNeeded": "NO unless owner-interruption budget applies.",
+      "expectedFailureFrequency": "Low; repeated failures require product fix or reclassification.",
+      "runtimeCost": "Seconds; in-memory only.",
+      "maintenanceCost": "Review when the 2027 goals door or view changes.",
+      "removalConditions": "Retire only after the 2027 goals project is retired."
+    },
+    {
       "script": "test:community",
       "command": "node tests/domain/community-forms-give-take.mjs",
       "status": "ACTIVE",

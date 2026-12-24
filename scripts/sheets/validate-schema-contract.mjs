@@ -9,7 +9,7 @@ const objectMatch = source.match(/export const TAB_HEADERS = \{([\s\S]*?)\n\} as
 if (!objectMatch) failures.push('runtime TAB_HEADERS object could not be parsed');
 const runtime = {};
 if (objectMatch) {
-  for (const match of objectMatch[1].matchAll(/^\s{2}([a-z_]+): \[([^\n]+)\],?$/gm)) {
+  for (const match of objectMatch[1].matchAll(/^\s{2}([a-z0-9_]+): \[([^\n]+)\],?$/gm)) {
     const headers = [...match[2].matchAll(/'([^']+)'/g)].map((m) => m[1]);
     if (match[2].includes('...PROOF_HEADERS')) headers.push(...proofHeaders);
     runtime[match[1]] = headers;

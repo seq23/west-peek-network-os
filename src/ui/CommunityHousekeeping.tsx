@@ -25,7 +25,7 @@ export function CommunityHousekeeping({ retention, onChanged }: { retention: Ret
     } catch (error) { setStatus(error instanceof Error ? error.message : 'That did not work. Nothing was changed.'); }
     finally { setBusy(''); }
   }
-  const counted = (d?: { form_responses: number; give_take: number; intake_queue: number }) => d ? `${d.form_responses} answer(s), ${d.give_take} ask(s)/offer(s) and ${d.intake_queue} review-queue item(s)` : 'nothing';
+  const counted = (d?: { form_responses: number; give_take: number; intake_queue: number; goals_2027?: number }) => d ? `${d.form_responses} answer(s), ${d.give_take} ask(s)/offer(s), ${d.goals_2027 || 0} 2027 goal(s) and ${d.intake_queue} review-queue item(s)` : 'nothing';
 
   return <section className="card community-housekeeping" aria-labelledby="housekeeping-title">
     <h2 id="housekeeping-title">Who can see this, and how long it is kept</h2>
@@ -52,14 +52,14 @@ export function CommunityHousekeeping({ retention, onChanged }: { retention: Ret
         <p className="muted">{retention?.checked_at ? `Last checked ${friendlyWhen(retention.checked_at)}: deleted ${counted(retention.deleted)}.` : 'Checked each time this page opens.'}</p>
         <div className="actions">
           <button className="btn" type="button" disabled={Boolean(busy)} onClick={() => void run('retention', {}, '', (r) => `Retention checked: deleted ${counted(r.result?.deleted)}.`)}>{busy === 'retention' ? 'Checking…' : 'Run the retention check now'}</button>
-          <button className="btn danger" type="button" disabled={Boolean(busy)} onClick={() => void run('clear_test', {}, 'Delete every TEST entry (fake answers, asks and offers from the end-to-end test)? Real entries are not touched.', (r) => `TEST entries cleared: ${counted(r.deleted)}.`)}>{busy === 'clear_test' ? 'Clearing…' : 'Clear TEST entries'}</button>
+          <button className="btn danger" type="button" disabled={Boolean(busy)} onClick={() => void run('clear_test', {}, 'Delete every TEST entry (fake answers, asks, offers and 2027 goals from testing)? Real entries are not touched.', (r) => `TEST entries cleared: ${counted(r.deleted)}.`)}>{busy === 'clear_test' ? 'Clearing…' : 'Clear TEST entries'}</button>
         </div>
       </div>
     </div>
-    <form className="form compact-form" onSubmit={(event) => { event.preventDefault(); const typed = window.prompt(`Type ${email} again to delete every answer, ask and offer from this address:`) || ''; void run('remove_person', { email, confirm: typed }, '', (r) => `Removed ${email}: ${counted(r.deleted)}. Their network contact, if any, is unchanged.`).then(() => setEmail('')); }}>
+    <form className="form compact-form" onSubmit={(event) => { event.preventDefault(); const typed = window.prompt(`Type ${email} again to delete every answer, ask, offer and 2027 goal from this address:`) || ''; void run('remove_person', { email, confirm: typed }, '', (r) => `Removed ${email}: ${counted(r.deleted)}. Their network contact, if any, is unchanged, including any 2027 goal noted on it.`).then(() => setEmail('')); }}>
       <h3>Someone asked to be removed</h3>
       <div className="field"><label htmlFor="remove-email">Their email address</label><input id="remove-email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)} placeholder="name@example.com" /></div>
-      <button className="btn danger" type="submit" disabled={Boolean(busy) || !email}>Delete their answers, asks and offers</button>
+      <button className="btn danger" type="submit" disabled={Boolean(busy) || !email}>Delete their answers, asks, offers and 2027 goal</button>
     </form>
     {status && <p className="notice" role="status" aria-live="polite">{status}</p>}
   </section>;
