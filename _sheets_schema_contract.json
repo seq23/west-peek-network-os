@@ -1068,6 +1068,57 @@
         "update_behavior": "explicit_only_no_implicit_header_or_schema_mutation",
         "created_by": "createMissingTabs (functions/_shared/sheets.ts) when absent; never alters an existing tab"
       },
+      "goals_2027_extras": {
+        "schema_version": 1,
+        "headers": [
+          "goal_id",
+          "created_at",
+          "updated_at",
+          "offer_help",
+          "work",
+          "linkedin",
+          "instagram",
+          "website",
+          "proof_run_id",
+          "proof_test_id",
+          "proof_fixture",
+          "proof_status",
+          "proof_created_at",
+          "proof_expires_at",
+          "proof_cleaned_at",
+          "proof_cleanup_run_id"
+        ],
+        "unique_key": "goal_id",
+        "deletion_policy": "exact_registered_fixture_only",
+        "also_deleted_by": "a person's own delete request and the named TEST-entry clear (functions/_shared/communityStore.ts deleteRecords); no age-based deletion",
+        "required_fields": [
+          "goal_id"
+        ],
+        "immutable_fields": [
+          "goal_id",
+          "created_at"
+        ],
+        "nullable_fields": [
+          "created_at",
+          "updated_at",
+          "offer_help",
+          "work",
+          "linkedin",
+          "instagram",
+          "website",
+          "proof_run_id",
+          "proof_test_id",
+          "proof_fixture",
+          "proof_status",
+          "proof_created_at",
+          "proof_expires_at",
+          "proof_cleaned_at",
+          "proof_cleanup_run_id"
+        ],
+        "append_behavior": "validate_exact_headers_map_by_name_append_then_readback_unique_key",
+        "update_behavior": "explicit_only_no_implicit_header_or_schema_mutation",
+        "created_by": "createMissingTabs (functions/_shared/sheets.ts) when absent; never alters an existing tab"
+      },
     "give_take": {
       "schema_version": 1,
       "headers": [

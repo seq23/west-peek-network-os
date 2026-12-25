@@ -46,7 +46,8 @@ export function Goals2027Page() {
         </div>
       </div>
       <p>{g.goal}</p>
-      <p className="muted">{g.intro_opt_in === 'yes' ? 'Open to introductions.' : 'Did not ask for introductions.'} {g.wall_status === 'shown' ? `On the public wall as "${g.label}".` : g.wall_status === 'held' ? 'Not on the public wall yet: not screened.' : 'Taken off the public wall.'}</p>
+      {(g.work || g.linkedin || g.instagram || g.website) && <p className="muted" style={{ overflowWrap: 'anywhere' }}>{[g.work && `Work or school: ${g.work}`, g.linkedin && `LinkedIn: ${g.linkedin}`, g.instagram && `Instagram: ${g.instagram}`, g.website && `Website: ${g.website}`].filter(Boolean).join(' · ')}</p>}
+      <p className="muted">{g.intro_opt_in === 'yes' ? 'Open to introductions.' : 'Did not ask for introductions.'} {g.offer_help === 'yes' ? 'Offered to help someone else. ' : ''}{g.wall_status === 'shown' ? `On the public wall as "${g.label}".` : g.wall_status === 'held' ? 'Not on the public wall yet: not screened.' : 'Taken off the public wall.'}</p>
       <div className="action-footer"><button className="btn" type="button" disabled={busy === g.goal_id} onClick={() => void toggle(g)} aria-label={`${g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}: ${g.name}`}>{g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}</button></div>
     </article>)}</div>}
   </div>;
