@@ -79,6 +79,9 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
     const doomed = (await rows(env, 'goals_2027')).filter((r) => goalIds.has(s(r.record.goal_id)));
     if (doomed.length) await deletePhysicalRows(env, 'goals_2027', doomed.map((r) => r.rowNumber));
     out.goals_2027 = doomed.length;
+    const extras = (await rows(env, 'goals_2027_extras')).filter((r) => goalIds.has(s(r.record.goal_id)));
+    if (extras.length) await deletePhysicalRows(env, 'goals_2027_extras', extras.map((r) => r.rowNumber));
+    out.goals_2027_extras = extras.length;
   }
   // Only the named-test-entry clear (contacts) and the retention proof (its own TEST forms) pass these.
   if (contactIds.size) {
@@ -132,7 +135,7 @@ export async function retentionQuietly(env: RuntimeEnv) {
 
 /** Every TEST entry (the end-to-end test's fake answers, asks and offers), with its intake items. */
 export async function clearTestEntries(env: RuntimeEnv) {
-  await createMissingTabs(env, ['goals_2027']);
+  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras']);
   const [responses, giveTake, goals] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027')]);
   return deleteRecords(env, {
     goalIds: goals.filter((r) => truthy(r.record.test)).map((r) => s(r.record.goal_id)),
@@ -144,7 +147,7 @@ export async function clearTestEntries(env: RuntimeEnv) {
 /** "When someone emails asking to be removed": every answer, ask and offer from that address. */
 export async function removePerson(env: RuntimeEnv, email: string) {
   const address = email.trim().toLowerCase();
-  await createMissingTabs(env, ['goals_2027']);
+  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras']);
   const [responses, giveTake, goals] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027')]);
   return deleteRecords(env, {
     goalIds: goals.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.goal_id)),

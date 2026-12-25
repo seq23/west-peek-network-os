@@ -130,10 +130,15 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   await submit({ goal: 'Unscreened words', wall_status: undefined });
   await submit({ goal: 'Unknown status words', wall_status: 'approved' });
   await submit({ goal: 'Newest shown goal', wall_name: 'Sam from Harlem', describe: 'astronaut' });
+  eq(rowsOf('goals_2027').at(-1).wall_name, '', 'a name sent by an old copy of the page is not stored');
+  // A name typed into the earlier wall-name box is still on its row: it must not reach the wall.
+  const tab = world.google.state.tabs.goals_2027;
+  tab.at(-1)[tab[0].indexOf('wall_name')] = 'Sam from Harlem';
   const res = await wall();
   eq(res.data.count, count + 3, 'held goals are counted');
   ok(!res.text.includes('Unscreened words') && !res.text.includes('Unknown status words'), 'only an explicit shown is public');
-  eq([res.data.goals[0].goal, res.data.goals[0].label], ['Newest shown goal', 'Sam from Harlem'], 'newest first, with the chosen name');
+  eq([res.data.goals[0].goal, res.data.goals[0].label], ['Newest shown goal', 'A community member in Brooklyn'], 'newest first, role and city only');
+  ok(!res.text.includes('Sam from Harlem'), 'no chosen name on the wall, not even an old one');
   eq(Object.keys(res.data.goals[0]).sort(), ['goal', 'goal_id', 'label'], 'a card is three fields');
   ok(!/@|Jordan Guest|contact_/.test(res.text), 'no email, name or contact id on the wall');
 }
@@ -184,7 +189,66 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(rowsOf('goals_2027').length > 0, 'real goals stay');
 }
 
-// 11. The sheet is down: nothing answers ok.
+// 11. The two new roles and the second opt-in (Scooter, 24 Dec 2026).
+{
+  world = freshWorld();
+  eq((await submit({ describe: 'student', city: 'Baltimore' })).data.card.label, 'A student in Baltimore', 'student is a role');
+  eq((await submit({ describe: 'investor', city: 'Minneapolis' })).data.card.label, 'An investor in Minneapolis', 'investor is a role');
+  eq(rowsOf('goals_2027').map((r) => r.describe), ['student', 'investor'], 'the role is stored');
+  eq(rowsOf('goals_2027_extras').length, 0, 'no extras row when the second box is not ticked');
+
+  const helper = await submit({ email: 'helper@example.com', intro_opt_in: false, offer_help: true });
+  eq(rowsOf('goals_2027_extras').map((r) => [r.goal_id, r.offer_help]), [[helper.data.card.goal_id, 'yes']], 'the offer to help is stored against the goal');
+  const [contact] = contactByEmail('helper@example.com');
+  ok(contact.context_summary.includes('offers_to_help: yes') && contact.context_summary.includes('open_to_intros: no'), 'both answers are on the record');
+  ok(!contact.tags.includes('no-intros'), 'offering help is a yes to being introduced');
+
+  const first = await submit({ submission_id: 'again_1', email: 'again@example.com' });
+  await submit({ submission_id: 'again_1', email: 'again@example.com', offer_help: true });
+  eq(rowsOf('goals_2027_extras').filter((r) => r.goal_id === first.data.card.goal_id).map((r) => r.offer_help), ['yes'], 'a retry records the offer the first write lost');
+  await submit({ submission_id: 'again_1', email: 'again@example.com', offer_help: true });
+  eq(rowsOf('goals_2027_extras').filter((r) => r.goal_id === first.data.card.goal_id).length, 1, 'never a second extras row');
+}
+
+// 12. "Tell us more": saved for partners, never on the wall, only by the guest who sent the goal.
+{
+  world = freshWorld();
+  const saved = await submit({ submission_id: 'd_1', email: 'detail@example.com', offer_help: true });
+  const tell = (over = {}) => call('POST', '/api/intake/goals-2027', { kind: 'details', submission_id: 'd_1', email: 'Detail@example.com', work: 'Howard University', linkedin: 'linkedin.com/in/jordan', instagram: '@jordan', website: 'jordan.example', ...over });
+  eq((await tell({ email: 'someone.else@example.com' })).status, 404, 'another email cannot add to this goal');
+  eq((await tell({ submission_id: 'd_nope' })).status, 404, 'an unknown submission cannot add');
+  eq((await tell({ submission_id: saved.data.card.goal_id })).status, 404, 'the id the wall shows is not enough');
+  eq((await tell({ work: ' ', linkedin: '', instagram: '', website: '' })).data.error_code, 'missing_details', 'nothing to save');
+  eq((await call('POST', '/api/intake/goals-2027', { kind: 'details', submission_id: 'd_1' }, { secret: false })).status, 401, 'details need the shared secret');
+  eq(rowsOf('goals_2027_extras').map((r) => r.work), [''], 'a refused call stores nothing');
+
+  const done = await tell({ instagram: 'i'.repeat(200) });
+  eq([done.status, done.data.ok, done.data.result], [200, true, 'details_saved'], 'saved');
+  eq(rowsOf('goals_2027').length, 1, 'no second goal');
+  const extras = rowsOf('goals_2027_extras');
+  eq(extras.map((r) => [r.offer_help, r.work, r.linkedin, r.instagram.length, r.website]), [['yes', 'Howard University', 'linkedin.com/in/jordan', 60, 'jordan.example']], 'one row, the offer kept, long values cut');
+  const [contact] = contactByEmail('detail@example.com');
+  ok(['work_or_school: Howard University', 'linkedin: linkedin.com/in/jordan', 'personal_website: jordan.example'].every((part) => contact.context_summary.includes(part)), 'the details are on the member record');
+  const [seen] = (await op('GET', '/api/goals-2027')).data.goals;
+  eq([seen.offer_help, seen.work, seen.linkedin, seen.website], ['yes', 'Howard University', 'linkedin.com/in/jordan', 'jordan.example'], 'partners see them');
+  const open = await wall();
+  eq(Object.keys(open.data.goals[0]).sort(), ['goal', 'goal_id', 'label'], 'a wall card is still three fields');
+  ok(!/Howard|jordan|detail@/i.test(open.text), 'no detail on the public wall');
+
+  // A TEST goal on a real member's address never writes details onto that member.
+  await submit({ submission_id: 'd_2', email: 'existing@example.com', test: true });
+  const before = JSON.stringify(contactByEmail('existing@example.com')[0]);
+  eq((await tell({ submission_id: 'd_2', email: 'existing@example.com' })).status, 200, 'the TEST details are kept on the goal');
+  eq(JSON.stringify(contactByEmail('existing@example.com')[0]), before, 'the real record is untouched');
+
+  // Remove me and Clear TEST take the extras with the goal.
+  await op('POST', '/api/community/admin', { action: 'clear_test' });
+  eq(rowsOf('goals_2027_extras').length, 1, 'the TEST extras are gone, the real one stays');
+  const removed = await op('POST', '/api/community/admin', { action: 'remove_person', email: 'detail@example.com', confirm: 'detail@example.com' });
+  eq([removed.data.deleted.goals_2027_extras, rowsOf('goals_2027_extras').length], [1, 0], 'remove me takes the details too');
+}
+
+// 13. The sheet is down: nothing answers ok.
 {
   world = freshWorld();
   world.google.state.fail = 503;

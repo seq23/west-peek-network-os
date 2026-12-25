@@ -5,14 +5,18 @@
  */
 import { s } from '../_shared/community';
 import { json, operator, rows, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
-import { GOALS_TAB, prepareGoals, setWallStatus, wallLabel } from '../_shared/goals';
+import { GOAL_EXTRAS_TAB, GOALS_TAB, prepareGoals, setWallStatus, wallLabel } from '../_shared/goals';
 
 export async function onRequestGet({ request, env }: { request: Request; env: CommunityEnv }) {
   const user = await operator(request, env);
   if (user instanceof Response) return user;
   try {
     await prepareGoals(env);
-    const goals = (await rows(env, GOALS_TAB)).map((r) => ({ ...r.record, label: wallLabel(r.record) })).reverse();
+    const extras = new Map((await rows(env, GOAL_EXTRAS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
+    const goals = (await rows(env, GOALS_TAB)).map((r) => {
+      const { offer_help = '', work = '', linkedin = '', instagram = '', website = '' } = extras.get(s(r.record.goal_id)) || {};
+      return { ...r.record, offer_help, work, linkedin, instagram, website, label: wallLabel(r.record) };
+    }).reverse();
     return json({ ok: true, goals });
   } catch (error) {
     return storeUnavailable(error);
