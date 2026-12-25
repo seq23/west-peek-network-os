@@ -401,7 +401,7 @@ export async function batchReadTabs(env: RuntimeEnv, tabs: SheetTab[]) {
   const token = await getServiceAccountToken(env);
   const params = new URLSearchParams();
   for (const tab of tabs) params.append('ranges', `${tab}!A:ZZ`);
-  const response = await sheetsFetch(env, token, `values:batchGet?${params.toString()}`);
+  const response = await sheetsReadWithRetry(env, token, `values:batchGet?${params.toString()}`);
   if (!response.ok) throw new Error(`Google Sheets batch read failed: ${response.status} ${await response.text()}`);
   const payload = await response.json() as { valueRanges?: Array<{ range?: string; values?: string[][] }> };
   const out: Partial<Record<SheetTab, Array<Record<string, unknown>>>> = {};
@@ -574,6 +574,23 @@ async function sheetsFetch(env: RuntimeEnv, token: string, path: string, init: R
     ...init,
     headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) }
   });
+}
+
+// Google answers these for a passing fault (23 Dec 2026: one 503 UNAVAILABLE failed a whole community pull).
+const TRANSIENT_READ_STATUSES = new Set([429, 500, 502, 503]);
+// Two more tries and no more. Kept short: West Peek OS stops waiting for the snapshot after 15 seconds.
+const READ_RETRY_DELAYS_MS = [500, 1500];
+
+/** GET only. A write is never sent twice from here. The last answer is returned as it came. */
+async function sheetsReadWithRetry(env: RuntimeEnv, token: string, path: string) {
+  let response = await sheetsFetch(env, token, path);
+  for (const delay of READ_RETRY_DELAYS_MS) {
+    if (!TRANSIENT_READ_STATUSES.has(response.status)) break;
+    await response.body?.cancel();
+    await new Promise((resolve) => setTimeout(resolve, delay));
+    response = await sheetsFetch(env, token, path);
+  }
+  return response;
 }
 
 function rowsToObjects(values: string[][]) {

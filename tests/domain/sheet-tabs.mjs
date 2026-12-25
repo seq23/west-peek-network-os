@@ -13,7 +13,8 @@
  *   - readTabColumns reads only the named columns (correct letters past Z), returns physical row
  *     numbers from 2 with short columns padded, refuses an unknown column before any read, fails
  *     closed on wrong headers, a short batch answer, a read error or no token, and reads a
- *     headers-only tab as no rows.
+ *     headers-only tab as no rows;
+ *   - batchReadTabs tries a 429, 500, 502 or 503 again, at most twice, and never any other answer.
  * Registered in `test:site-form-intake` and run in CI (.github/workflows/validate.yml, tier 1).
  */
 import assert from 'node:assert/strict';
@@ -232,6 +233,39 @@ const lateCol = H.contacts[late];
   const sheet = fakeSheets(env, { tabs: { contacts: [headerRow('contacts')] }, tokenDown: true });
   await rejects(withSheet(env, sheet, () => sheets.readTabColumns(env, 'contacts', ['email'])), /./, 'no token throws');
   equal(sheet.log.filter((c) => c.kind !== 'token').length, 0, 'and nothing is read without a token');
+}
+
+// batchReadTabs: a passing Google fault is retried, a bounded number of times; anything else is not.
+/** Runs batchReadTabs against a sheet whose batch reads answer `statuses` in order, then succeed. */
+async function batchReadAnswering(statuses) {
+  const env = envFor();
+  const sheet = fakeSheets(env, { tabs: { contacts: [headerRow('contacts'), contactRow({ email: 'a@example.test' })] } });
+  const queue = [...statuses];
+  let reads = 0;
+  const fetchStub = async (input, init) => {
+    if (String(input).includes('values:batchGet')) {
+      reads += 1;
+      if (queue.length) return new Response('{"error":{"status":"UNAVAILABLE"}}', { status: queue.shift() });
+    }
+    return sheet.fetchStub(input, init);
+  };
+  const result = await withSheet(env, { fetchStub }, () => sheets.batchReadTabs(env, ['contacts'])).then((data) => ({ data }), (error) => ({ error }));
+  return { ...result, reads };
+}
+for (const status of [429, 500, 502, 503]) {
+  const out = await batchReadAnswering([status]);
+  equal(out.data?.contacts.map((row) => row.email), ['a@example.test'], `one ${status} is read again and the rows arrive`);
+  equal(out.reads, 2, `one ${status} costs one more read`);
+}
+{
+  const out = await batchReadAnswering([503, 503, 503, 503]);
+  ok(/Google Sheets batch read failed: 503 .*UNAVAILABLE/.test(out.error?.message), 'a 503 that stays still fails, with Google\'s own answer');
+  equal(out.reads, 3, 'three reads and no more');
+}
+{
+  const out = await batchReadAnswering([403]);
+  ok(/batch read failed: 403/.test(out.error?.message), 'a 403 fails');
+  equal(out.reads, 1, 'and is not tried again');
 }
 
 console.log(`sheet tabs PASS — ${checks} checks`);
