@@ -17,6 +17,15 @@ compatibility_date = "2026-06-07"
 [vars]
 ADMIN_EMAIL_ALLOWLIST = "info@westpeek.ventures,sequoia@westpeek.ventures,scooter@westpeek.ventures"
 
+# The public widget key of the Turnstile widget for network.joinwestpeek.com (every visitor's browser
+# receives it). Its partner TURNSTILE_SECRET_KEY is a Pages secret. One without the other closes /e/<slug>.
+TURNSTILE_SITE_KEY = "0x4AAAAAAG-Ik1DUDIPwQyu4"
+
+# Submission counters for the public event form /e/<slug>. Without this binding the form is closed (503).
+[[kv_namespaces]]
+binding = "EVENT_FORM_LIMITS"
+id = "446da0aca6774911bab11a9338b2004c"
+
 # External Durable Object Worker deployed to the Pages account on 2026-09-27.
 [[durable_objects.bindings]]
 name = "INTRO_SEND_GUARD"

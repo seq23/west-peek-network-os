@@ -16,6 +16,7 @@
  */
 import assert from 'node:assert/strict';
 import { generateKeyPairSync, randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
 import { transpile } from './_transpile.mjs';
 
 const load = transpile(['functions/e/[slug].ts', 'functions/api/admin/sheets/maintain.ts'], 'event-form-guard-');
@@ -304,6 +305,21 @@ for (const [label, env, named] of [
   equal(appended[1], "'+1", 'appendValues escapes +');
   equal(appended[2], "'-1", 'appendValues escapes -');
   equal(appended[3], 'ok', 'appendValues leaves plain text alone');
+}
+
+// The deployed config itself: wrangler.toml is the source of truth for this Pages project's plain
+// variables and bindings, so what it declares (plus the one Pages secret) must leave the form open.
+{
+  const tables = readFileSync(new URL('../../wrangler.toml', import.meta.url), 'utf8')
+    .split('\n').filter((line) => !line.trimStart().startsWith('#')).join('\n')
+    .split(/^(?=\[)/m);
+  const env = { TURNSTILE_SECRET_KEY: SECRETS.TURNSTILE_SECRET_KEY };
+  for (const table of tables) {
+    if (table.startsWith('[vars]')) env.TURNSTILE_SITE_KEY = /^TURNSTILE_SITE_KEY = "([^"]+)"$/m.exec(table)?.[1];
+    if (table.startsWith('[[kv_namespaces]]') && /^binding = "EVENT_FORM_LIMITS"$/m.test(table) && /^id = "[0-9a-f]{32}"$/m.test(table)) env.EVENT_FORM_LIMITS = fakeKv();
+  }
+  equal(guardMod.missingGuardConfig(env).join(','), '', 'wrangler.toml leaves no guard setting missing in production');
+  ok(env.TURNSTILE_SITE_KEY, 'wrangler.toml declares the public Turnstile site key, so the challenge is on');
 }
 
 console.log(`EVENT FORM GUARD OK — ${checks} checks: existing contacts are never overwritten by the public form, Turnstile and limits fail closed, TEST submissions stay out of contacts, maintenance writes are escaped.`);

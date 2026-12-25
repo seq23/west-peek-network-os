@@ -151,7 +151,8 @@ The public event form is open to anyone with the link, so it is gated before it 
 - **Settings in the Cloudflare Pages project (a missing KV binding, or half the Turnstile pair, closes the form: 503, stop
   `EVENT_FORM_GUARD_NOT_CONFIGURED` in the Function log naming the missing one):** `TURNSTILE_SECRET_KEY` (secret), `TURNSTILE_SITE_KEY` (plain variable; the
   widget key for `network.joinwestpeek.com`), and a KV namespace bound as `EVENT_FORM_LIMITS` (`wrangler kv namespace create
-  EVENT_FORM_LIMITS`, then bind it in the Pages dashboard or `wrangler.toml` with the real id). The code never invents or
+  EVENT_FORM_LIMITS`, then bind it in `wrangler.toml` with the real id; that file is the source of truth for this project, so the
+  dashboard cannot set plain variables or bindings). Production declares both there. The code never invents or
   prints any of them. Preview and local runs can use Cloudflare's published dummy keys (site `1x00000000000000000000AA`,
   secret `1x0000000000000000000000000000000AA` passes; `2x0000000000000000000000000000000AA` fails).
 - **Order on a post:** event found, then settings present, then honeypot, then the fields, then the Turnstile check
