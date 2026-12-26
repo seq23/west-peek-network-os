@@ -1,5 +1,6 @@
 import { json,readJson } from '../../_shared/json';
 import { appendRecord } from '../../_shared/sheets';
+import { involvesGoalWall,GOAL_WALL_REFUSAL } from '../../_shared/introScoring';
 import { actor,contacts,introRows,formatError,fail,validEmail,type IntroContext } from '../../_shared/introductions';
 export async function onRequestPost({request,env}:IntroContext) {
   try {
@@ -7,6 +8,7 @@ export async function onRequestPost({request,env}:IntroContext) {
     const [current,people]=await Promise.all([introRows(env).then((rows)=>rows.find((r)=>r.intro_id===body.intro_id)),contacts(env)]);
     if(!current)return fail('Introduction not found.',404);
     if(current.status!=='drafted')return fail('Draft must be in reviewable state before submission.',409);
+    if(involvesGoalWall(people,current.person_a_id,current.person_a_email,current.person_b_id,current.person_b_email))return fail(GOAL_WALL_REFUSAL,409);
     const b=people.find((p)=>p.contact_id===current.person_b_id);
     const a=String(current.person_a_id||'').startsWith('external:')?null:people.find((p)=>p.contact_id===current.person_a_id);
     if(!b||b.status!=='active'||a&&a.status!=='active')return fail('A contact was archived or removed. Review the pair again.',409);

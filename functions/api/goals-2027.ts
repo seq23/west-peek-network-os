@@ -1,11 +1,13 @@
 /**
  * The "2027 Goals" view (signed-in partners only).
- *   GET  ->  { ok, goals: [...] }   everyone who submitted, newest first
+ *   GET  ->  { ok, goals: [...], offers: [...] }   everyone who submitted and every offer of help, newest first
+ *   POST { offer_id, matched: true | false }       the partner's own Matched mark on one offer
  *   POST { goal_id, wall_status: "shown" | "hidden" }   put a goal on the public wall or take it off
  */
-import { s } from '../_shared/community';
+import { s, truthy } from '../_shared/community';
 import { json, operator, rows, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
-import { GOAL_EXTRAS_TAB, GOALS_TAB, prepareGoals, setWallStatus, wallLabel } from '../_shared/goals';
+import { labels, offerForPartner, OFFERS_TAB, setMatched, WANTS } from '../_shared/goalOffers';
+import { GOAL_EXTRAS_TAB, GOALS_TAB, prepareGoals, setWallStatus, WANTS_TAB, wallLabel } from '../_shared/goals';
 
 export async function onRequestGet({ request, env }: { request: Request; env: CommunityEnv }) {
   const user = await operator(request, env);
@@ -13,11 +15,18 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   try {
     await prepareGoals(env);
     const extras = new Map((await rows(env, GOAL_EXTRAS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
-    const goals = (await rows(env, GOALS_TAB)).map((r) => {
-      const { offer_help = '', work = '', linkedin = '', instagram = '', website = '' } = extras.get(s(r.record.goal_id)) || {};
-      return { ...r.record, offer_help, work, linkedin, instagram, website, label: wallLabel(r.record) };
+    const answers = new Map((await rows(env, WANTS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
+    const offers = (await rows(env, OFFERS_TAB)).map((r) => r.record);
+    const records = (await rows(env, GOALS_TAB)).map((r) => r.record);
+    const byId = new Map(records.map((r) => [s(r.goal_id), r]));
+    const goals = records.map((record) => {
+      const id = s(record.goal_id);
+      const { offer_help = '', work = '', linkedin = '', instagram = '', website = '' } = extras.get(id) || {};
+      const { wants = '', ways = '', next_step = '', pain_point = '', industry = '' } = answers.get(id) || {};
+      const matched = offers.some((o) => s(o.goal_id) === id && truthy(o.matched));
+      return { ...record, offer_help, work, linkedin, instagram, website, next_step, pain_point, industry, wants: labels(wants, WANTS), matched, label: wallLabel(record) };
     }).reverse();
-    return json({ ok: true, goals });
+    return json({ ok: true, goals, offers: offers.map((o) => offerForPartner(o, byId.get(s(o.goal_id)), answers.get(s(o.helper_goal_id)))).reverse() });
   } catch (error) {
     return storeUnavailable(error);
   }
@@ -28,9 +37,14 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
   if (user instanceof Response) return user;
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error: 'Nothing was changed.' }, { status: 400 }); }
-  const status = s(body?.wall_status);
-  if (status !== 'shown' && status !== 'hidden') return json({ ok: false, error: 'Choose show or hide.' }, { status: 400 });
   try {
+    if (body?.offer_id !== undefined) {
+      if (typeof body.matched !== 'boolean') return json({ ok: false, error: 'Nothing was changed.' }, { status: 400 });
+      if (!await setMatched(env, user.email, s(body.offer_id), body.matched)) return json({ ok: false, error: 'That offer is no longer there. Reload the list.' }, { status: 404 });
+      return json({ ok: true, message: body.matched ? 'Marked Matched. Their card on the wall says so.' : 'Matched mark removed.' });
+    }
+    const status = s(body?.wall_status);
+    if (status !== 'shown' && status !== 'hidden') return json({ ok: false, error: 'Choose show or hide.' }, { status: 400 });
     if (!await setWallStatus(env, s(body.goal_id), status)) return json({ ok: false, error: 'That goal is no longer there. Reload the list.' }, { status: 404 });
     return json({ ok: true, wall_status: status });
   } catch (error) {

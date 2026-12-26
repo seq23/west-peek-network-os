@@ -9,6 +9,26 @@ export type IntroSubject = Partial<IntroContact> & { contact_id?: string; full_n
 export type IntroRow = { person_a_id?: string; person_b_id?: string; status?: string; updated_at?: string; created_at?: string; dismissed_reason?: string; decline_reason?: string };
 export type ScoredIntro = { contact: IntroContact; score: number; breakdown: Record<string, number> };
 
+/**
+ * No automated introductions for the 2027 goal wall (Scooter, 25 Dec 2026). Every goal-wall member
+ * carries the form's tag on their contact record (siteFormContact.ts buildTags), so nothing on a
+ * contact is edited: they are left out of suggestions, and drafting, submitting and sending refuse.
+ */
+export const GOAL_WALL_TAG = 'nye-2027-goals';
+export const GOAL_WALL_REFUSAL = 'Introductions from the 2027 goal wall are sent by hand.';
+type Tagged = { contact_id?: unknown; email?: unknown; tags?: unknown };
+const onWall = (person: Tagged) => String(person.tags || '').toLowerCase().split(',').some((tag) => tag.trim() === GOAL_WALL_TAG);
+const key = (value: unknown) => String(value || '').trim().toLowerCase();
+/** Reads the wall members' ids and addresses once, for callers that ask about many people. */
+export function goalWallMatcher(people: readonly Tagged[]) {
+  const wall = new Set(people.filter(onWall).flatMap((person) => [key(person.contact_id), key(person.email)]).filter(Boolean));
+  return (...keys: unknown[]) => keys.some((value) => wall.has(key(value)));
+}
+/** True when any of these ids or addresses belongs to a goal-wall member. */
+export function involvesGoalWall(people: readonly Tagged[], ...keys: unknown[]) {
+  return goalWallMatcher(people)(...keys);
+}
+
 const STOP = new Set('the and for with who this that from have they them will what where when about into your their need needs can are was were our you his her she he its'.split(' '));
 export function tokens(value: unknown) { return [...new Set(String(value || '').toLowerCase().match(/[a-z0-9]{3,}/g)?.filter((word) => !STOP.has(word)) || [])]; }
 export function introPairKey(a: string, b: string) { return [a.toLowerCase(), b.toLowerCase()].sort().join('|'); }
@@ -37,10 +57,11 @@ export function scoreCandidates(subject: IntroSubject, contacts: IntroContact[],
   const subjectNeed = tokens(`${subject.need_text} ${subject.context_summary || ''}`);
   const subjectEmail = subject.email.toLowerCase();
   const output: ScoredIntro[] = [];
+  if (involvesGoalWall(contacts, subject.contact_id, subjectEmail)) return output;
   for (const c of contacts) {
     const email = String(c.email || '').trim().toLowerCase();
     const tags = String(c.tags || '').toLowerCase().split(',').map((x) => x.trim());
-    if (!c.contact_id || c.status === 'archived' || (options.targeted !== false && !email) || !email || email === subjectEmail || (subject.company && c.company && c.company.toLowerCase() === subject.company.toLowerCase()) || tags.includes('no-intros') || c.person_type === 'media' && options.targeted !== true || isIntroProof(c.full_name,c.email,c.contact_id) || (subject.contact_id && blocked.has(introPairKey(subject.contact_id,c.contact_id)))) continue;
+    if (!c.contact_id || c.status === 'archived' || (options.targeted !== false && !email) || !email || email === subjectEmail || (subject.company && c.company && c.company.toLowerCase() === subject.company.toLowerCase()) || tags.includes('no-intros') || tags.includes(GOAL_WALL_TAG) || c.person_type === 'media' && options.targeted !== true || isIntroProof(c.full_name,c.email,c.contact_id) || (subject.contact_id && blocked.has(introPairKey(subject.contact_id,c.contact_id)))) continue;
     const corpus = tokens(`${c.context_summary || ''} ${c.tags || ''} ${c.company || ''} ${c.person_type || ''} ${c.dealflow_relevance || ''} ${c.founder_relevance || ''}`);
     const match = subjectNeed.filter((word) => corpus.some((other) => word === other || word.length > 5 && other.startsWith(word.slice(0,5)))).length;
     const lexical = subjectNeed.length ? Math.min(40,Math.round(40 * match / subjectNeed.length)) : 0;

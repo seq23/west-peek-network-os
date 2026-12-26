@@ -53,6 +53,21 @@ sheet app".
 - **Ask, don't decide**: who is on the allowlist, brand, copy meaning, anything that changes which
   tab a caller's data lands on. Code, tests, validators, docs: decide and record in the PR.
 
+## The 2027 goal wall (Scooter, 24 and 25 Dec 2026)
+- One screen, **2027 Goals** (`src/ui/Goals2027.tsx`), and two doors: `functions/api/intake/goals-2027.ts` (joinwestpeek.com,
+  shared secret) and `functions/api/goals-2027.ts` (signed-in partners). Tabs `goals_2027`, `goals_2027_extras`,
+  `goals_2027_wants`, `goals_2027_offers`, made on first use; an existing tab is never altered.
+- **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
+  (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
+- **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.
+  It lands flagged on the screen and as a row in `goals_2027_offers` (who, their email, the goal, how they can help).
+  The partner writes the introduction by hand and presses Mark Matched (or types `yes` in the `matched` column).
+- **No automated introductions for the wall:** a contact tagged `nye-2027-goals` is never suggested, drafted,
+  submitted or sent an introduction (`functions/_shared/introScoring.ts`). This includes a person who was already in
+  the network and then added a goal.
+- Nothing on the goal wall sends any email. Proof: `npm run test:goals`; `npm run first-run` plays a one-tap offer and
+  Matched (`GOALS_SHOTS_DIR=<dir>` also saves the screen at 390 and 1280px).
+
 ## Forms and Give and Take (Scooter, 28 Nov 2026)
 - Two left-menu screens: **Forms** (`src/ui/Forms.tsx`) and **Give & Take** (`src/ui/GiveTake.tsx`), over the
   sheet tabs `forms`, `form_responses` and `give_take`. Rules live in `functions/_shared/community.ts` (pure),

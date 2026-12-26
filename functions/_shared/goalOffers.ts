@@ -1,0 +1,92 @@
+/**
+ * /nye (Scooter, 25 Dec 2026, evening flow): the tap-only questions, the one-tap "I can help with that"
+ * and his Matched mark. The doors are functions/api/intake/goals-2027.ts (server to server) and
+ * functions/api/goals-2027.ts (sign-in).
+ *
+ * Nothing here sends any email or introduces anyone: an offer is a flagged row on the goals sheet and
+ * the 2027 Goals screen, and the partner writes every introduction by hand.
+ */
+import { s, truthy } from './community';
+import { append, rows, update, type CommunityEnv } from './communityStore';
+import { GOALS_FORM, GOALS_TAB, ownGoal, prepareGoals, saveGoalRow, WANTS_TAB } from './goals';
+import { upsertSiteFormContact } from './siteFormIntake';
+
+export const OFFERS_TAB = 'goals_2027_offers';
+export const WANTS: Record<string, string> = { workshop: 'A workshop on it', mastermind: 'A mastermind group around it', dinner: 'A dinner with the right people', pitch: 'Pitching it at a competition' };
+export const WAYS: Record<string, string> = { intro: 'Make an introduction', feedback: 'Give honest feedback', call: 'Share their experience on a call', advice: 'Offer advice' };
+
+type Row = Record<string, unknown>;
+type Refusal = { ok: false; status: number; error_code: string };
+const refuse = (status: number, error_code: string): Refusal => ({ ok: false, status, error_code });
+
+const picked = (value: unknown, choices: Record<string, string>) => Array.isArray(value) ? Object.keys(choices).filter((key) => value.includes(key)) : [];
+export const labels = (keys: unknown, choices: Record<string, string>) => s(keys).split(',').filter((key) => choices[key]).map((key) => choices[key]);
+
+/** Step one, tap only: what would help most with theirs, and how they could help someone else. */
+export async function saveWants(env: CommunityEnv, payload: Row, submissionId: string) {
+  const wants = picked(payload.wants, WANTS);
+  const ways = picked(payload.ways, WAYS);
+  if (!wants.length && !ways.length) return refuse(400, 'missing_wants');
+  await prepareGoals(env);
+  const goal = await ownGoal(env, payload.email, submissionId);
+  if (!goal) return refuse(404, 'goal_not_found');
+  await saveGoalRow(env, WANTS_TAB, s(goal.record.goal_id), { wants: wants.join(','), ways: ways.join(',') });
+  const test = truthy(goal.record.test);
+  await upsertSiteFormContact(env, {
+    email: s(goal.record.email), name: s(goal.record.name), host: s(goal.record.host), form: GOALS_FORM, submission_id: submissionId,
+    what_would_help: labels(wants.join(','), WANTS).join(', ') || undefined, how_they_can_help: labels(ways.join(','), WAYS).join(', ') || undefined
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '' });
+  return { ok: true as const, result: 'wants_saved' };
+}
+
+/**
+ * "I can help with that", one tap. The helper is whoever holds their own goal's reference AND email,
+ * so their name, address and ways come from that record and nothing a caller types is carried.
+ */
+export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: string) {
+  await prepareGoals(env);
+  const helper = (await ownGoal(env, payload.email, s(payload.ref)))?.record;
+  if (!helper) return refuse(404, 'helper_not_found');
+  const goalId = s(payload.goal_id);
+  const goal = goalId ? (await rows(env, GOALS_TAB)).find((r) => s(r.record.goal_id) === goalId)?.record : undefined;
+  if (!goal || s(goal.wall_status) !== 'shown') return refuse(404, 'goal_not_found');
+  const email = s(helper.email).toLowerCase();
+  if (s(goal.intro_opt_in) !== 'yes' || s(goal.email).toLowerCase() === email) return refuse(409, 'not_open');
+  const offers = (await rows(env, OFFERS_TAB)).map((r) => r.record);
+  // A retry, or the same person tapping the same goal again, is one offer.
+  if (offers.some((o) => s(o.submission_id) === submissionId || (s(o.goal_id) === goalId && s(o.helper_email).toLowerCase() === email))) {
+    return { ok: true as const, result: 'duplicate_ignored' };
+  }
+  const answers = (await rows(env, WANTS_TAB)).find((r) => s(r.record.goal_id) === s(helper.goal_id))?.record;
+  const now = new Date().toISOString();
+  await append(env, OFFERS_TAB, {
+    offer_id: `offer_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`, created_at: now, updated_at: now, submission_id: submissionId,
+    goal_id: goalId, helper_goal_id: s(helper.goal_id), goal_owner_name: s(goal.name), goal: s(goal.goal),
+    helper_name: s(helper.name), helper_email: email, how_they_can_help: labels(answers?.ways, WAYS).join(', '),
+    test: truthy(payload.test) || truthy(helper.test) ? 'true' : ''
+  });
+  return { ok: true as const, result: 'offer_saved' };
+}
+
+/** One offer as the partners' view shows it. `ways` are the helper's latest answer, else the one saved with the offer. */
+export function offerForPartner(offer: Row, goal: Row | undefined, answers: Row | undefined) {
+  const latest = labels(answers?.ways, WAYS);
+  return {
+    offer_id: s(offer.offer_id), goal_id: s(offer.goal_id), created_at: s(offer.created_at),
+    helper_name: s(offer.helper_name), helper_email: s(offer.helper_email),
+    ways: latest.length ? latest : s(offer.how_they_can_help).split(', ').filter(Boolean),
+    owner_name: s(goal?.name) || s(offer.goal_owner_name), owner_email: s(goal?.email), goal: s(goal?.goal) || s(offer.goal),
+    // Read loosely, so "yes" typed straight into the sheet counts too.
+    matched: truthy(offer.matched), test: truthy(offer.test)
+  };
+}
+
+/** The partner's own mark, after they made the introduction by hand; and the undo for a mis-tap. */
+export async function setMatched(env: CommunityEnv, user: string, offerId: string, matched: boolean) {
+  await prepareGoals(env);
+  const row = offerId ? (await rows(env, OFFERS_TAB)).find((r) => s(r.record.offer_id) === offerId) : undefined;
+  if (!row) return false;
+  const now = new Date().toISOString();
+  await update(env, OFFERS_TAB, row, { ...row.record, matched: matched ? 'yes' : '', matched_at: matched ? now : '', matched_by: matched ? user : '', updated_at: now });
+  return true;
+}

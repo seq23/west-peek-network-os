@@ -26,6 +26,8 @@ export const TAB_HEADERS = {
   form_responses: ['response_id', 'created_at', 'updated_at', 'form_id', 'form_slug', 'form_title', 'form_updated_at', 'submission_id', 'host', 'name', 'email', 'answers_json', 'newsletter', 'email_confirmed_at', 'intake_id', 'test', 'delete_requested_at', 'delete_requested_by', ...PROOF_HEADERS],
   goals_2027: ['goal_id', 'created_at', 'updated_at', 'submission_id', 'contact_id', 'host', 'name', 'email', 'city', 'describe', 'goal', 'wall_name', 'intro_opt_in', 'wall_status', 'test', ...PROOF_HEADERS],
   goals_2027_extras: ['goal_id', 'created_at', 'updated_at', 'offer_help', 'work', 'linkedin', 'instagram', 'website', ...PROOF_HEADERS],
+  goals_2027_wants: ['goal_id', 'created_at', 'updated_at', 'wants', 'ways', 'next_step', 'pain_point', 'industry', ...PROOF_HEADERS],
+  goals_2027_offers: ['offer_id', 'created_at', 'updated_at', 'submission_id', 'goal_id', 'helper_goal_id', 'goal_owner_name', 'goal', 'helper_name', 'helper_email', 'how_they_can_help', 'matched', 'matched_at', 'matched_by', 'test', ...PROOF_HEADERS],
   give_take: ['gt_id', 'created_at', 'updated_at', 'kind', 'public_id', 'ask_public_id', 'status', 'name', 'email', 'words', 'public_words', 'help_kind', 'share_consent_at', 'newsletter', 'email_confirmed_at', 'reviewer', 'reviewed_by', 'reviewed_at', 'business_only_confirmed', 'both_said_yes_at', 'introduced_at', 'intro_note', 'ended_at', 'intake_id', 'host', 'submission_id', 'test', ...PROOF_HEADERS]
 } as const;
 
