@@ -248,7 +248,46 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq([removed.data.deleted.goals_2027_extras, rowsOf('goals_2027_extras').length], [1, 0], 'remove me takes the details too');
 }
 
-// 13. The sheet is down: nothing answers ok.
+// 13. No automated introductions for anyone on the goal wall (Scooter, 25 Dec 2026).
+{
+  world = freshWorld();
+  const person = (id, extra = {}) => HEAD.contacts.map((h) => ({ contact_id: id, email: `${id}@example.com`, full_name: id, status: 'active', priority: 'High', person_type: 'founder', context_summary: 'raising capital seed investor', ...extra })[h] || '');
+  await submit({ email: 'wall@example.com', goal: 'raising capital seed investor' });
+  world.google.state.tabs.contacts.push(person('friend'), person('other', { person_type: 'investor' }));
+  const intro = (id, a, b) => ({ intro_id: id, status: 'drafted', person_a_id: a.contact_id, person_a_email: a.email, person_a_name: 'A', person_b_id: b.contact_id, person_b_email: b.email, person_b_name: 'B' });
+  const wallMember = contactByEmail('wall@example.com')[0];
+  ok(wallMember.tags.includes('nye-2027-goals') && !wallMember.tags.includes('no-intros'), 'an opted-in guest carries the wall tag and no other skip tag');
+  const friend = { contact_id: 'friend', email: 'friend@example.com' };
+  const headers = ['intro_id', 'status', 'person_a_id', 'person_a_email', 'person_a_name', 'person_b_id', 'person_b_email', 'person_b_name'];
+  const rows = [intro('intro_wall', friend, wallMember), intro('intro_wall_a', { contact_id: 'external:wall@example.com', email: 'wall@example.com' }, friend)];
+  world.google.state.tabs.introductions = [HEAD.introductions, ...rows.map((r) => HEAD.introductions.map((h) => r[h] || ''))];
+  ok(headers.every((h) => HEAD.introductions.includes(h)), 'the fake intro rows use real columns');
+  world.env.INTRO_SEND_GUARD = { idFromName: () => 'x', get: () => ({ fetch: async () => { throw new Error('a goal-wall intro reached the send guard'); } }) };
+
+  const need = 'raising capital seed investor';
+  const found = await op('POST', '/api/introductions/candidates', { subject: { contact_id: 'friend' }, need_text: need });
+  const ids = found.data.candidates.map((c) => c.contact.contact_id);
+  ok(ids.includes('other') && !ids.includes(wallMember.contact_id), 'a wall member is never suggested; other contacts are');
+  for (const route of ['candidates', 'recommend']) {
+    const res = await op('POST', `/api/introductions/${route}`, { mode: 'targeted', subject: { contact_id: wallMember.contact_id }, need_text: need });
+    eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `${route} refuses for a wall member`);
+  }
+  for (const route of ['draft', 'submit', 'send']) {
+    for (const id of ['intro_wall', 'intro_wall_a']) {
+      const res = await op('POST', `/api/introductions/${route}`, { intro_id: id });
+      if (route === 'send' && res.data.error === 'This introduction is not ready to send.') continue;
+      eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `${route} refuses ${id}`);
+    }
+  }
+  const approved = world.google.state.tabs.introductions.slice(1);
+  approved.forEach((r) => { r[HEAD.introductions.indexOf('status')] = 'approved'; });
+  for (const id of ['intro_wall', 'intro_wall_a']) {
+    const res = await op('POST', '/api/introductions/send', { intro_id: id });
+    eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `an approved ${id} is never sent`);
+  }
+}
+
+// 14. The sheet is down: nothing answers ok.
 {
   world = freshWorld();
   world.google.state.fail = 503;
