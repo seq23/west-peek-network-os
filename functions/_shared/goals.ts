@@ -11,13 +11,14 @@ import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
 import { createMissingTabs, type SheetTab } from './sheets';
+import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
 export const GOALS_TAB = 'goals_2027';
 // A tab of its own: a tab's header row is checked exactly, so goals_2027's never changes.
 export const GOAL_EXTRAS_TAB = 'goals_2027_extras';
 export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB];
-export const GOALS_FORM = 'nye-2027-goals';
+export const GOALS_FORM = GOAL_WALL_TAG;
 export const GOAL_MAX = 180;
 
 /** 'shown' floats on the wall; 'held' was not screened (counted, seen only by its author); 'hidden' was taken off by a partner. */
