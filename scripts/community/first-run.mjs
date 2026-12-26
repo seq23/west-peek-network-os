@@ -35,11 +35,11 @@ if (deployed) {
   step(health.status === 200 && (await health.json().catch(() => null)) !== null, `deployed: /api/health answers 200 JSON (${health.status})`);
   const home = await get(`${deployed}/`, { headers: { accept: 'text/html' } });
   step([302, 401].includes(home.status), `deployed: the app asks for sign-in (${home.status})`);
-  for (const path of ['/api/forms', '/api/give-take', '/api/give-take/export?kind=all', '/api/community/admin']) {
+  for (const path of ['/api/forms', '/api/goals-2027', '/api/give-take', '/api/give-take/export?kind=all', '/api/community/admin']) {
     const r = await get(`${deployed}${path}`);
     step(r.status === 401, `deployed: ${path} refuses without a sign-in (${r.status})`);
   }
-  for (const path of ['/api/intake/forms/current-update', '/api/intake/give-take/board', '/api/intake/member-count', '/api/intake/fake-entry-check']) {
+  for (const path of ['/api/intake/forms/current-update', '/api/intake/give-take/board', '/api/intake/member-count', '/api/intake/fake-entry-check', '/api/intake/goals-2027']) {
     const r = await get(`${deployed}${path}`);
     step([401, 503].includes(r.status), `deployed: ${path} refuses without the shared secret (${r.status})`);
   }
@@ -120,6 +120,35 @@ try {
   const countRes = await get(`${preview.url}/api/intake/member-count`, { headers: { 'x-wp-network-os-intake-secret': preview.secret } });
   const countBody = await countRes.json().catch(() => ({}));
   step(countRes.status === 200 && Number.isInteger(countBody.count) && countBody.count >= 1 && Object.keys(countBody).sort().join() === 'count,ok', `member count door: a number only (${countBody.count})`);
+  // 2027 Goals (Scooter, 25 Dec 2026): answers, an offer, approve, send, their yes, Matched.
+  const goalDoor = async (body) => (await get(`${preview.url}/api/intake/goals-2027`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-wp-network-os-intake-secret': preview.secret }, body: JSON.stringify(body) })).status;
+  const goalWall = async () => (await get(`${preview.url}/api/intake/goals-2027?include_test=1`, { headers: { 'x-wp-network-os-intake-secret': preview.secret } })).json();
+  await openMenu('2027 Goals');
+  step(await page.getByText('No offers yet').waitFor({ timeout: 10000 }).then(() => true, () => false), '2027 Goals: the empty state says what will appear');
+  step(await goalDoor({ submission_id: 'fr_goal_1', host: 'preview.joinwestpeek.com', name: 'TEST Owner', email: 'test-owner@example.com', city: 'Memphis', describe: 'creative', goal: 'TEST: open a neighborhood bakery', intro_opt_in: true, wall_status: 'shown', test: true }) === 200, '2027 Goals: a TEST goal is saved');
+  step(await goalDoor({ kind: 'wants', submission_id: 'fr_goal_1', email: 'test-owner@example.com', wants: ['dinner'], topic: 'TEST: pricing' }) === 200, '2027 Goals: what would help is saved');
+  const goalId = (await goalWall()).goals[0].goal_id;
+  step(await goalDoor({ kind: 'offer', submission_id: 'fr_offer_1', goal_id: goalId, ways: ['advice'], note: 'TEST: happy to help', name: 'TEST Helper', email: 'test-helper@example.com', test: true }) === 200, '2027 Goals: a TEST offer is saved');
+  const reopen = async () => { await page.reload(); await openMenu('2027 Goals'); await page.getByRole('heading', { name: /TEST Helper → TEST Owner/ }).waitFor(); };
+  await reopen();
+  step(await page.getByText('A dinner with the right people').isVisible() && await page.getByText('TEST: pricing').isVisible(), '2027 Goals: the answers show with the person');
+  await page.getByRole('button', { name: /^Approve: TEST Helper/ }).click();
+  await page.getByText('Approved. Nothing has been sent yet.').waitFor();
+  await reopen();
+  step(preview.mail.length === 0 && await page.getByRole('button', { name: /^Send to goal owner:/ }).isVisible(), '2027 Goals: after a reload it is approved, and nothing was sent by approving');
+  page.once('dialog', (d) => d.accept());
+  await page.getByRole('button', { name: /^Send to goal owner:/ }).click();
+  await page.getByText('Sent to TEST Owner.').waitFor();
+  step(preview.mail.length === 1 && !/test-helper@/.test(preview.mail[0]), '2027 Goals: one message to the goal owner, without the helper\'s address');
+  const token = preview.mail[0].match(/#token=([\w-]{43})&answer=yes/)?.[1];
+  step(await goalDoor({ kind: 'reply', submission_id: 'fr_reply_1', token, answer: 'yes' }) === 200, '2027 Goals: the owner\'s yes is saved');
+  await reopen();
+  await page.getByRole('button', { name: /^Mark Matched:/ }).click();
+  await page.getByText('Marked Matched. The wall shows it.').waitFor();
+  await reopen();
+  const marked = await goalWall();
+  step(await page.getByRole('heading', { name: 'TEST Owner (TEST) · Matched' }).isVisible() && marked.matches === 1 && marked.approved_offers === 1, '2027 Goals: after a reload it is Matched, and the wall counts 1 offer and 1 match');
+  step(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), '2027 Goals: fits a 390px phone with no sideways scroll');
   step(errors.length === 0, `no page errors (${errors.join(' | ') || 'none'})`);
 } finally {
   await browser.close();

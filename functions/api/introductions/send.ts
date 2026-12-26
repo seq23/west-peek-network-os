@@ -1,17 +1,11 @@
 import { json, readJson } from '../../_shared/json';
 import { appendRecord, readTab } from '../../_shared/sheets';
-import { decryptTokenPayload } from '../../_shared/tokens';
+import { gmailAccess, gmailSend, sha256Hex, type GmailEnv, type SendGuard } from '../../_shared/gmailSend';
 import { actor, introRows, contacts, formatError, fail, validEmail, type IntroContext } from '../../_shared/introductions';
 import { involvesGoalWall, GOAL_WALL_REFUSAL } from '../../_shared/introScoring';
 import type { AuthEnv } from '../../_shared/auth';
 
-type Guard = { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
-type Env = IntroContext['env'] & AuthEnv & { INTRO_SEND_GUARD?: Guard };
-type Payload = { access_token?: string; refresh_token?: string; scope?: string };
-const SEND_SCOPE = 'https://www.googleapis.com/auth/gmail.send';
-function wireText(text: string) { return text.replace(/\r?\n/g, '\r\n'); }
-function encode(raw: string) { const bytes = new TextEncoder().encode(raw); let binary = ''; for (const byte of bytes) binary += String.fromCharCode(byte); return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
-async function fingerprint(raw: string) { const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw)); return [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, '0')).join(''); }
+type Env = IntroContext['env'] & AuthEnv & GmailEnv & { INTRO_SEND_GUARD?: SendGuard };
 export async function onRequestPost({ request, env }: { request: Request; env: Env }) {
   try {
     const user = await actor(request, env);
@@ -37,33 +31,17 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
     const subject = String(stage === 'permission' ? intro.ask_first_subject : intro.draft_subject);
     const body = String(stage === 'permission' ? intro.ask_first_body : intro.draft_body);
     if (!subject || !body || subject.length > 200 || body.length > 4000 || /[\r\n]/.test(subject)) return fail('Approved message is incomplete.', 409);
-    const rows = (await readTab(env, 'oauth_tokens')).filter((row) => row.provider === 'google' && row.status === 'active' && String(row.user_email).toLowerCase() === user.toLowerCase() && String(row.scope).split(' ').includes(SEND_SCOPE));
-    const token = rows.at(-1);
-    if (!token) return fail('Connect your own Gmail account again to grant in-app sending.', 409);
-    const payload = await decryptTokenPayload<Payload>(env, String(token.encrypted_payload), String(token.encryption_iv));
-    if (!String(payload.scope || token.scope).split(' ').includes(SEND_SCOPE)) return fail('Gmail send permission is missing. Reconnect Gmail.', 409);
-    let accessToken = payload.access_token || '';
-    if (payload.refresh_token) {
-      if (!env.GOOGLE_CLIENT_ID || !env.GOOGLE_CLIENT_SECRET) return fail('Gmail token refresh is not configured.', 503);
-      const response = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: env.GOOGLE_CLIENT_ID, client_secret: env.GOOGLE_CLIENT_SECRET, refresh_token: payload.refresh_token, grant_type: 'refresh_token' }) });
-      if (!response.ok) return fail('Could not refresh Gmail authorization. Reconnect Gmail.', 409);
-      const refreshed = await response.json() as Payload;
-      accessToken = refreshed.access_token || '';
-    }
-    if (!accessToken) return fail('Gmail access is unavailable. Reconnect Gmail.', 409);
+    const gmail = await gmailAccess(env, user);
+    if (!gmail.ok) return fail(gmail.error, gmail.status);
     const claimId = `${intro_id}:${stage}`;
-    const hash = await fingerprint(JSON.stringify({ claimId, user, to, subject, body, approval: intro.approval_id }));
+    const hash = await sha256Hex(JSON.stringify({ claimId, user, to, subject, body, approval: intro.approval_id }));
     const guard = env.INTRO_SEND_GUARD.get(env.INTRO_SEND_GUARD.idFromName(claimId));
     const claim = await guard.fetch(new Request('https://intro-send-guard/claim', { method: 'POST', body: JSON.stringify({ action: 'claim', fingerprint: hash }) }));
     if (!claim.ok) return fail('This send has already been attempted. Review its outcome before taking another action.', 409);
     const messageId = `<wpn-${intro_id.replace(/[^a-zA-Z0-9.-]/g, '')}-${stage}@westpeek.ventures>`;
-    const raw = ['From: ' + user, 'To: ' + to.join(', '), 'Subject: ' + subject, 'Message-ID: ' + messageId, 'MIME-Version: 1.0', 'Content-Type: text/plain; charset=UTF-8', 'Content-Transfer-Encoding: 8bit', '', wireText(body)].join('\r\n');
     let result: { id?: string; threadId?: string } = {};
     try {
-      const response = await fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { authorization: `Bearer ${accessToken}`, 'content-type': 'application/json' }, body: JSON.stringify({ raw: encode(raw) }) });
-      if (!response.ok) throw new Error(`Gmail returned ${response.status}`);
-      result = await response.json() as typeof result;
-      if (!result.id) throw new Error('Gmail did not return a message identifier');
+      result = await gmailSend(gmail.accessToken, { from: user, to, subject, messageId, body });
       const completed = await guard.fetch(new Request('https://intro-send-guard/complete', { method: 'POST', body: JSON.stringify({ action: 'complete', fingerprint: hash, result }) }));
       if (!completed.ok) throw new Error('Send receipt could not be persisted');
     } catch {

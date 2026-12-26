@@ -17,7 +17,7 @@ import { upsertSiteFormContact } from './siteFormIntake';
 export const GOALS_TAB = 'goals_2027';
 // A tab of its own: a tab's header row is checked exactly, so goals_2027's never changes.
 export const GOAL_EXTRAS_TAB = 'goals_2027_extras';
-export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB];
+export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, 'goals_2027_wants', 'goals_2027_offers'];
 export const GOALS_FORM = GOAL_WALL_TAG;
 export const GOAL_MAX = 180;
 
@@ -53,11 +53,22 @@ export function wallLabel(record: Row) {
 
 export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(record.goal), label: wallLabel(record) });
 
-/** The public wall: newest first. A partner's "hidden" leaves the count too; "held" is counted only. */
-export function wallView(records: Row[], includeTest: boolean, limit = 40) {
+/** The wall's numbers and each card's two marks. */
+export function offerCounts(goals: Row[], offers: Row[], includeTest: boolean) {
+  const counted = new Set(goals.filter((g) => s(g.wall_status) !== 'hidden' && (includeTest || !truthy(g.test))).map((g) => s(g.goal_id)));
+  const approved = offers.filter((o) => s(o.status) === 'approved' && counted.has(s(o.goal_id)) && (includeTest || !truthy(o.test)));
+  const matched = approved.filter((o) => s(o.matched) === 'yes');
+  return { approved_offers: approved.length, matches: matched.length, matchedGoals: new Set(matched.map((o) => s(o.goal_id))) };
+}
+
+/** The public wall: newest first. A partner's "hidden" leaves the count too; "held" is counted only.
+ *  `offers` adds two numbers and two yes/no marks per card, never anything about a person. */
+export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], limit = 40) {
+  const { approved_offers, matches, matchedGoals } = offerCounts(records, offers, includeTest);
   const counted = records.filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
-  const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse().slice(0, limit).map(wallCard);
-  return { count: counted.length, goals };
+  const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse().slice(0, limit)
+    .map((r) => ({ ...wallCard(r), open_to_intros: s(r.intro_opt_in) === 'yes', matched: matchedGoals.has(s(r.goal_id)) }));
+  return { count: counted.length, goals, approved_offers, matches };
 }
 
 const cut = (value: unknown, max: number) => s(value).replace(/\s+/g, ' ').trim().slice(0, max);

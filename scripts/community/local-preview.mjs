@@ -27,11 +27,29 @@ export async function startLocalPreview({ port = 0 } = {}) {
   // One sample row so the member-count door has a list to count (a local fake; never a real person).
   const sampleContact = contract.contacts.headers.map((h) => ({ contact_id: 'contact_local_sample', full_name: 'Sample Member (local fake)', email: 'sample-member@example.com', status: 'active' })[h] ?? '');
   const google = fakeGoogle({ contacts: [contract.contacts.headers, sampleContact], intake_queue: [contract.intake_queue.headers] }, { passThrough: globalThis.fetch.bind(globalThis) });
-  globalThis.fetch = google.fetch;
+  // Gmail is a fake too: what would have been sent is kept in `mail`, nothing leaves this machine.
+  const mail = [];
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).startsWith('https://gmail.googleapis.com/')) return google.fetch(input, init);
+    mail.push(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString());
+    return Response.json({ id: `local_${mail.length}`, threadId: 'local' });
+  };
   // Made fresh on every start: a local fake, never a real key, and never a literal in the repo.
   const SECRET = randomBytes(24).toString('hex');
   const SESSION = randomBytes(24).toString('hex');
   const env = { WP_NETWORK_OS_INTAKE_SECRET: SECRET, APP_SESSION_SECRET: SESSION, ADMIN_EMAIL_ALLOWLIST: 'info@westpeek.ventures,sequoia@westpeek.ventures,scooter@westpeek.ventures', GOOGLE_SHEET_ID: 'local-preview-sheet', GOOGLE_SERVICE_ACCOUNT_EMAIL: 'local@preview.iam.gserviceaccount.com', GOOGLE_PRIVATE_KEY: throwawayKey() };
+  // The one-use send guard and Scooter's connected Gmail, for the 2027 goal offers.
+  const claims = new Set();
+  env.INTRO_SEND_GUARD = { idFromName: (name) => name, get: (name) => ({ fetch: async (request) => {
+    const { action } = await request.json();
+    if (action !== 'claim') return Response.json({ complete: true });
+    if (claims.has(name)) return new Response('claimed', { status: 409 });
+    claims.add(name);
+    return Response.json({ claimed: true });
+  } }) };
+  env.TOKEN_ENCRYPTION_SECRET = randomBytes(24).toString('hex');
+  const sealed = await fns.tokens.encryptTokenPayload(env, { access_token: 'local-fake' });
+  google.state.tabs.oauth_tokens = [contract.oauth_tokens.headers, contract.oauth_tokens.headers.map((h) => ({ token_id: 'local', provider: 'google', status: 'active', user_email: 'scooter@westpeek.ventures', scope: 'https://www.googleapis.com/auth/gmail.send', encrypted_payload: sealed.ciphertext, encryption_iv: sealed.iv })[h] ?? '')];
   const api = makeApp(fns, env);
   const staticNext = (pathname) => async () => {
     const safe = normalize(pathname).replace(/^(\.\.[/\\])+/, '');
@@ -65,6 +83,7 @@ export async function startLocalPreview({ port = 0 } = {}) {
     cookie: await sessionCookie(fns, SESSION, 'scooter@westpeek.ventures'),
     sessionValue: decodeURIComponent((await sessionCookie(fns, SESSION, 'scooter@westpeek.ventures')).split('=').slice(1).join('=')),
     google,
+    mail,
     close: () => new Promise((resolve) => server.close(resolve))
   };
 }

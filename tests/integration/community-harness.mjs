@@ -42,6 +42,7 @@ export async function loadFunctions() {
     middleware: await load('functions/_middleware.mjs'),
     auth: await load('functions/_shared/auth.mjs'),
     community: await load('functions/_shared/community.mjs'),
+    tokens: await load('functions/_shared/tokens.mjs'),
     store: await load('functions/_shared/communityStore.mjs'),
     routes: {
       'POST /api/introductions/candidates': (await load('functions/api/introductions/candidates.mjs')).onRequestPost,

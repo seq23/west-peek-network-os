@@ -26,8 +26,11 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 const post = <T,>(url: string, body: unknown) => call<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
 export type FormTemplate = { title: string; slug: string; intro: string; kind: 'standard' | 'update'; questions: Array<Partial<Question> & { id: string; type: QuestionType; label: string }> };
-export type GoalEntry = { goal_id: string; created_at: string; name: string; email: string; city: string; describe: string; goal: string; label: string; intro_opt_in: string; offer_help: string; work: string; linkedin: string; instagram: string; website: string; wall_status: 'shown' | 'held' | 'hidden'; test: string; contact_id: string };
-export const listGoals = () => call<{ goals: GoalEntry[] }>('/api/goals-2027');
+export type GoalEntry = { goal_id: string; created_at: string; name: string; email: string; city: string; describe: string; goal: string; label: string; intro_opt_in: string; offer_help: string; work: string; linkedin: string; instagram: string; website: string; wall_status: 'shown' | 'held' | 'hidden'; test: string; contact_id: string; wants: string[]; topic: string; matched: boolean };
+export type GoalOffer = { offer_id: string; goal_id: string; created_at: string; helper_name: string; helper_email: string; ways: string[]; note: string; suspect: boolean; status: 'pending' | 'approved' | 'declined'; owner_reply: '' | 'yes' | 'not_now'; sent_at: string; send_error: string; matched: boolean; test: boolean; owner_name: string; owner_email: string; goal: string; preview: { subject: string; body: string } | null };
+export type GoalOfferAction = 'approve' | 'decline' | 'send' | 'matched';
+export const listGoals = () => call<{ goals: GoalEntry[]; offers: GoalOffer[] }>('/api/goals-2027');
+export const actOnGoalOffer = (offer_id: string, action: GoalOfferAction) => post<{ message: string }>('/api/goals-2027', { offer_id, action });
 export const setGoalWall = (goal_id: string, wall_status: 'shown' | 'hidden') => post<{ wall_status: string }>('/api/goals-2027', { goal_id, wall_status });
 export const listForms = () => call<{ forms: FormSummary[]; retention: Retention; update_template: FormTemplate }>('/api/forms');
 export const saveForm = (form: Partial<FormSummary> & { expected_updated_at?: string }) => post<{ form_id: string; updated_at: string; created?: boolean }>('/api/forms', form);

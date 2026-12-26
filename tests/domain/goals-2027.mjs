@@ -139,7 +139,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(!res.text.includes('Unscreened words') && !res.text.includes('Unknown status words'), 'only an explicit shown is public');
   eq([res.data.goals[0].goal, res.data.goals[0].label], ['Newest shown goal', 'A community member in Brooklyn'], 'newest first, role and city only');
   ok(!res.text.includes('Sam from Harlem'), 'no chosen name on the wall, not even an old one');
-  eq(Object.keys(res.data.goals[0]).sort(), ['goal', 'goal_id', 'label'], 'a card is three fields');
+  eq(Object.keys(res.data.goals[0]).sort(), ['goal', 'goal_id', 'label', 'matched', 'open_to_intros'], 'a card is three fields');
   ok(!/@|Jordan Guest|contact_/.test(res.text), 'no email, name or contact id on the wall');
 }
 
@@ -232,7 +232,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const [seen] = (await op('GET', '/api/goals-2027')).data.goals;
   eq([seen.offer_help, seen.work, seen.linkedin, seen.website], ['yes', 'Howard University', 'linkedin.com/in/jordan', 'jordan.example'], 'partners see them');
   const open = await wall();
-  eq(Object.keys(open.data.goals[0]).sort(), ['goal', 'goal_id', 'label'], 'a wall card is still three fields');
+  eq(Object.keys(open.data.goals[0]).sort(), ['goal', 'goal_id', 'label', 'matched', 'open_to_intros'], 'a wall card is three fields and two yes/no marks');
   ok(!/Howard|jordan|detail@/i.test(open.text), 'no detail on the public wall');
 
   // A TEST goal on a real member's address never writes details onto that member.
@@ -260,14 +260,15 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const friend = { contact_id: 'friend', email: 'friend@example.com' };
   const headers = ['intro_id', 'status', 'person_a_id', 'person_a_email', 'person_a_name', 'person_b_id', 'person_b_email', 'person_b_name'];
   const rows = [intro('intro_wall', friend, wallMember), intro('intro_wall_a', { contact_id: 'external:wall@example.com', email: 'wall@example.com' }, friend)];
+  const need = 'raising capital seed investor';
+  world.google.state.tabs.introductions = [HEAD.introductions];
+  const found = await op('POST', '/api/introductions/candidates', { subject: { contact_id: 'friend' }, need_text: need });
+  const ids = found.data.candidates.map((c) => c.contact.contact_id);
+  ok(ids.includes('other') && !ids.includes(wallMember.contact_id), 'a wall member is never suggested; other contacts are');
   world.google.state.tabs.introductions = [HEAD.introductions, ...rows.map((r) => HEAD.introductions.map((h) => r[h] || ''))];
   ok(headers.every((h) => HEAD.introductions.includes(h)), 'the fake intro rows use real columns');
   world.env.INTRO_SEND_GUARD = { idFromName: () => 'x', get: () => ({ fetch: async () => { throw new Error('a goal-wall intro reached the send guard'); } }) };
 
-  const need = 'raising capital seed investor';
-  const found = await op('POST', '/api/introductions/candidates', { subject: { contact_id: 'friend' }, need_text: need });
-  const ids = found.data.candidates.map((c) => c.contact.contact_id);
-  ok(ids.includes('other') && !ids.includes(wallMember.contact_id), 'a wall member is never suggested; other contacts are');
   for (const route of ['candidates', 'recommend']) {
     const res = await op('POST', `/api/introductions/${route}`, { mode: 'targeted', subject: { contact_id: wallMember.contact_id }, need_text: need });
     eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `${route} refuses for a wall member`);
@@ -287,7 +288,128 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   }
 }
 
-// 14. The sheet is down: nothing answers ok.
+// 14. What would help, "I can help with that", approval, the owner's yes or not now, Matched and the wall's numbers.
+{
+  world = freshWorld();
+  const door = (body) => call('POST', '/api/intake/goals-2027', body);
+  await submit({ submission_id: 'own_1', email: 'owner@example.com', name: 'Olive Owner', goal: 'Open a bakery' });
+  await submit({ submission_id: 'own_2', email: 'closed@example.com', name: 'Cleo Closed', goal: 'Write a book', intro_opt_in: false });
+  await submit({ submission_id: 'own_3', email: 'held@example.com', name: 'Hal Held', goal: 'Held goal', wall_status: 'held' });
+  const goalOf = (ref) => rowsOf('goals_2027').find((r) => r.submission_id === ref).goal_id;
+
+  // What would help most: only the goal's own reference and email, written over, on the member record.
+  const wants = (over = {}) => door({ kind: 'wants', submission_id: 'own_1', email: 'owner@example.com', wants: ['dinner', 'workshop', 'nonsense'], topic: 'Pricing bread', ...over });
+  eq((await wants({ email: 'closed@example.com' })).status, 404, "another person's email cannot write on this goal");
+  eq((await wants({ wants: [], topic: '' })).status, 400, 'nothing chosen is not saved');
+  eq([(await wants()).data.ok, (await wants()).data.ok], [true, true], 'saved, and saved again');
+  eq(rowsOf('goals_2027_wants').map((r) => [r.goal_id, r.wants, r.topic]), [[goalOf('own_1'), 'workshop,dinner', 'Pricing bread']], 'one row, known choices only');
+  ok(contactByEmail('owner@example.com')[0].context_summary.includes('workshop_or_podcast_topic: Pricing bread'), 'the answers are on the person');
+  const seen = (await op('GET', '/api/goals-2027')).data.goals.find((g) => g.name === 'Olive Owner');
+  eq([seen.wants, seen.topic], [['A workshop on it', 'A dinner with the right people'], 'Pricing bread'], 'the partner sees them');
+
+  // The wall says who can be helped, as a yes or no.
+  const cards = (await wall()).data.goals;
+  eq(cards.map((c) => [c.goal, c.open_to_intros]), [['Write a book', false], ['Open a bakery', true]], 'open to introductions, per card');
+
+  const offer = (over = {}) => door({ kind: 'offer', submission_id: 'off_1', goal_id: goalOf('own_1'), ways: ['intro', 'advice'], note: 'I ran a bakery.', name: 'Harper Helper', email: 'harper@example.com', ...over });
+  eq([(await offer({ goal_id: goalOf('own_2') })).status, (await offer({ goal_id: goalOf('own_3') })).status, (await offer({ goal_id: 'goal_nope' })).status], [409, 404, 404], 'not open, not shown, not there');
+  eq((await offer({ note: 'write me at harper@example.com' })).data.error_code, 'contact_in_offer', 'no address in the words the owner will read');
+  eq([(await offer({ ways: ['x'] })).status, (await offer({ email: 'nope' })).status, (await offer({ name: '' })).status], [400, 400, 400], 'a way, an email and a name are needed');
+  eq((await offer()).data, { ok: true, result: 'offer_saved' }, 'saved');
+  await offer();
+  await offer({ submission_id: 'off_1b' });
+  eq(rowsOf('goals_2027_offers').map((r) => r.status), ['pending'], 'one waiting offer, however often it is sent');
+  eq([(await wall()).data.approved_offers, (await wall()).data.matches], [0, 0], 'a waiting offer is not counted');
+  eq((await call('POST', '/api/goals-2027', { offer_id: 'x', action: 'approve' }, { secret: SECRET })).status, 401, 'the site secret cannot approve');
+
+  const id = rowsOf('goals_2027_offers')[0].offer_id;
+  const press = (action, offer_id = id) => op('POST', '/api/goals-2027', { offer_id, action });
+  const mail = [];
+  const claims = new Set();
+  world.env.INTRO_SEND_GUARD = { idFromName: (n) => n, get: (name) => ({ fetch: async (req) => {
+    const { action } = await req.json();
+    if (action !== 'claim') return Response.json({ complete: true });
+    if (claims.has(name)) return new Response('claimed', { status: 409 });
+    claims.add(name);
+    return Response.json({ claimed: true });
+  } }) };
+  world.env.TOKEN_ENCRYPTION_SECRET = 'test-token-secret-0123456789abcdef';
+  const sealed = await fns.tokens.encryptTokenPayload(world.env, { access_token: 'ya29.test' });
+  world.google.state.tabs.oauth_tokens = [HEAD.oauth_tokens, HEAD.oauth_tokens.map((h) => ({ token_id: 't1', provider: 'google', status: 'active', user_email: 'partner@example.com', scope: 'https://www.googleapis.com/auth/gmail.send', encrypted_payload: sealed.ciphertext, encryption_iv: sealed.iv })[h] || '')];
+  const sheetFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (!String(input).includes('gmail.googleapis.com')) return sheetFetch(input, init);
+    mail.push(Buffer.from(JSON.parse(init.body).raw, 'base64url').toString());
+    return Response.json({ id: `m${mail.length}`, threadId: 't' });
+  };
+
+  eq((await press('send')).status, 409, 'nothing is sent before approval');
+  eq((await press('matched')).status, 409, 'and nothing is matched');
+  eq((await press('approve')).data.ok, true, 'approved');
+  eq([mail.length, (await wall()).data.approved_offers], [0, 1], 'approving sends nothing and counts one');
+  const before = (await op('GET', '/api/goals-2027')).data.offers[0];
+  ok(before.preview.body.includes('I ran a bakery.') && !/@/.test(before.preview.body), 'the partner sees the message first');
+  eq((await press('send')).data.ok, true, 'sent');
+  eq(mail.length, 1, 'one message');
+  const [head, ...rest] = mail[0].split('\r\n\r\n');
+  const body = rest.join('\r\n\r\n');
+  ok(head.includes('To: owner@example.com') && !head.includes('harper') && !/^(Cc|Bcc):/m.test(head), 'to the goal owner only');
+  ok(!/@/.test(body) && !body.includes('Helper') && body.includes('Harper offered to:'), 'no address, first name only');
+  const token = body.match(/https:\/\/joinwestpeek\.com\/nye\/reply#token=([\w-]{43})&answer=yes/)[1];
+  ok(body.includes(`#token=${token}&answer=not_now`), 'both links');
+  ok(!JSON.stringify(rowsOf('goals_2027_offers')).includes(token), 'only the token hash is stored');
+  ok(!(await op('GET', '/api/goals-2027')).text.includes('reply_token_hash'), 'the view never carries the hash');
+  eq([(await press('send')).status, (await press('decline')).status, mail.length], [409, 409, 1], 'never sent twice, not declined once sent');
+
+  const reply = (over = {}) => door({ kind: 'reply', submission_id: 'r_1', token, answer: 'yes', ...over });
+  eq((await reply({ token: 'a'.repeat(43) })).status, 404, 'a guessed token opens nothing');
+  eq((await reply({ answer: 'maybe' })).status, 400, 'yes or not now only');
+  eq((await press('matched')).status, 409, 'not matched before their yes');
+  eq((await reply()).data.ok, true, 'their yes is saved');
+  const again = await reply({ answer: 'not_now' });
+  eq([again.status, again.data.error_code], [409, 'already_answered'], 'one answer');
+  eq([(await wall()).data.matches, mail.length], [0, 1], 'a yes sends no introduction and is not yet a match');
+  eq((await press('matched')).data.ok, true, 'matched by the partner');
+  const after = await wall();
+  eq([after.data.approved_offers, after.data.matches, after.data.goals.find((c) => c.goal === 'Open a bakery').matched], [1, 1, true], 'the wall shows the numbers and the mark');
+  ok(!/@|Harper|Olive/.test(after.text), 'still no name or address on the wall');
+
+  // A second helper: declined is silent; a TEST offer on a real goal is never sent to a real person.
+  await offer({ submission_id: 'off_2', email: 'dee@example.com', name: 'Dee Decline' });
+  const dee = rowsOf('goals_2027_offers').at(-1).offer_id;
+  eq([(await press('decline', dee)).data.ok, mail.length], [true, 1], 'declined, nobody emailed');
+  await offer({ submission_id: 'off_3', email: 'tess@example.com', name: 'TEST Tess', test: true });
+  const tess = rowsOf('goals_2027_offers').at(-1).offer_id;
+  await press('approve', tess);
+  eq([(await press('send', tess)).status, mail.length], [409, 1], 'a TEST offer is not sent to a real goal owner');
+  eq((await wall()).data.approved_offers, 1, 'and is not counted on the live wall');
+
+  // The sheet fails after the one-use claim: nothing leaves, and the message says so.
+  await offer({ submission_id: 'off_4', email: 'finn@example.com', name: 'Finn Fail' });
+  const finn = rowsOf('goals_2027_offers').at(-1).offer_id;
+  await press('approve', finn);
+  const guard = world.env.INTRO_SEND_GUARD;
+  world.env.INTRO_SEND_GUARD = { idFromName: (n) => n, get: () => ({ fetch: async () => { world.google.state.fail = 503; return Response.json({ claimed: true }); } }) };
+  const failed = await press('send', finn);
+  world.google.state.fail = 0;
+  world.env.INTRO_SEND_GUARD = guard;
+  eq([failed.status, failed.data.error.startsWith('Nothing was sent'), mail.length], [503, true, 1], 'a failed write before sending sends nothing and says so');
+  await press('decline', finn);
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'finn@example.com', confirm: 'finn@example.com' });
+
+  // Hidden goals leave the numbers; removal takes offers with them.
+  await op('POST', '/api/community/admin', { action: 'clear_test' });
+  eq(rowsOf('goals_2027_offers').length, 2, 'the TEST offer is cleared');
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'dee@example.com', confirm: 'dee@example.com' });
+  eq(rowsOf('goals_2027_offers').map((r) => r.helper_email), ['harper@example.com'], "a helper's removal takes their offer");
+  await op('POST', '/api/goals-2027', { goal_id: goalOf('own_1'), wall_status: 'hidden' });
+  eq([(await wall()).data.approved_offers, (await wall()).data.matches], [0, 0], 'a hidden goal counts nothing');
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'owner@example.com', confirm: 'owner@example.com' });
+  eq([rowsOf('goals_2027_offers').length, rowsOf('goals_2027_wants').length], [0, 0], 'remove me takes offers and answers');
+  globalThis.fetch = sheetFetch;
+}
+
+// 15. The sheet is down: nothing answers ok.
 {
   world = freshWorld();
   world.google.state.fail = 503;
