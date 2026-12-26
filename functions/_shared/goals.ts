@@ -61,12 +61,20 @@ export function offerCounts(goals: Row[], offers: Row[], includeTest: boolean) {
   return { approved_offers: approved.length, matches: matched.length, matchedGoals: new Set(matched.map((o) => s(o.goal_id))) };
 }
 
-/** The public wall: newest first. A partner's "hidden" leaves the count too; "held" is counted only.
+/** The public wall: newest first, the newest `perRole` of EACH role, so the site's role filter never
+ *  loses a role to busier ones. A partner's "hidden" leaves the count too; "held" is counted only.
  *  `offers` adds two numbers and two yes/no marks per card, never anything about a person. */
-export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], limit = 40) {
+export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], perRole = 40) {
   const { approved_offers, matches, matchedGoals } = offerCounts(records, offers, includeTest);
   const counted = records.filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
-  const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse().slice(0, limit)
+  const taken = new Map<string, number>();
+  const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse()
+    .filter((r) => {
+      // The role as the wall words it, which is what the site filters on.
+      const role = DESCRIPTORS[s(r.describe).toLowerCase()] || DESCRIPTORS['community member'];
+      taken.set(role, (taken.get(role) || 0) + 1);
+      return taken.get(role)! <= perRole;
+    })
     .map((r) => ({ ...wallCard(r), open_to_intros: s(r.intro_opt_in) === 'yes', matched: matchedGoals.has(s(r.goal_id)) }));
   return { count: counted.length, goals, approved_offers, matches };
 }

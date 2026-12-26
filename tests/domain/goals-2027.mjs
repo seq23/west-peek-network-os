@@ -286,6 +286,14 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
     const res = await op('POST', '/api/introductions/send', { intro_id: id });
     eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `an approved ${id} is never sent`);
   }
+
+  // The weekly run: a second, untagged row with a wall member's address is the same person.
+  world.google.state.tabs.introductions = [HEAD.introductions];
+  world.google.state.tabs.contacts.push(person('twin', { email: 'Wall@Example.com', person_type: 'investor' }));
+  const weekly = await op('POST', '/api/introductions/recommend', { mode: 'recommended' });
+  const suggested = weekly.data.introductions.flatMap((r) => [r.person_a_id, r.person_b_id]);
+  ok(suggested.includes('friend') && suggested.includes('other'), 'the weekly run still suggests other contacts');
+  ok(!suggested.includes(wallMember.contact_id) && !suggested.includes('twin'), 'the weekly run never suggests a wall member or their untagged duplicate');
 }
 
 // 14. What would help, "I can help with that", approval, the owner's yes or not now, Matched and the wall's numbers.
@@ -407,6 +415,18 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   await op('POST', '/api/community/admin', { action: 'remove_person', email: 'owner@example.com', confirm: 'owner@example.com' });
   eq([rowsOf('goals_2027_offers').length, rowsOf('goals_2027_wants').length], [0, 0], 'remove me takes offers and answers');
   globalThis.fetch = sheetFetch;
+}
+
+// 14b. The role filter: a role's only goal stays on the wall however many newer goals other roles add.
+{
+  world = freshWorld();
+  await submit({ describe: 'investor', goal: 'The only investor goal' });
+  for (let i = 1; i <= 41; i += 1) await submit({ goal: `Creative goal ${i}` });
+  const { data } = await wall();
+  const goals = data.goals.map((g) => g.goal);
+  eq(goals.filter((g) => g.startsWith('Creative goal')).length, 40, 'the newest 40 of a role');
+  eq([goals[0], goals.at(-2), goals.at(-1)], ['Creative goal 41', 'Creative goal 2', 'The only investor goal'], 'newest first, and the older role is still there');
+  eq(data.count, 42, 'the count is everyone');
 }
 
 // 15. The sheet is down: nothing answers ok.
