@@ -1,19 +1,18 @@
 /**
  * The joinwestpeek.com/nye door (server to server, shared secret, no session).
- *   GET  [?include_test=1]  ->  { ok, count, approved_offers, matches,
+ *   GET  [?include_test=1]  ->  { ok, count, helping: true,
  *                                 goals: [{ goal_id, goal, label, open_to_intros, matched }] }   the public wall
  *   POST { submission_id, host, name, email, city, describe, goal, intro_opt_in,
  *          offer_help, wall_status, test }  ->  { ok, card: { goal_id, goal, label }, wall_status }
- *   POST { kind: 'details', submission_id, email, work, linkedin, instagram, website }  ->  { ok }
- *   POST { kind: 'wants', submission_id, email, wants: [], topic }  ->  { ok }
- *   POST { kind: 'offer', submission_id, host, goal_id, ways: [], note, name, email, suspect, test }  ->  { ok }
- *   POST { kind: 'reply', submission_id, token, answer: 'yes' | 'not_now' }  ->  { ok }
+ *   POST { kind: 'details', submission_id, email, next_step, pain_point, industry, work, linkedin, instagram, website }  ->  { ok }
+ *   POST { kind: 'wants', submission_id, email, wants: [], ways: [] }  ->  { ok }
+ *   POST { kind: 'offer', submission_id, host, goal_id, ref, email, test }  ->  { ok }   one tap; the helper is the goal `ref` names
  * The POST saves the guest as a community member with the goal on that record (_shared/goals.ts);
  * the rest is _shared/goalOffers.ts. A failed save is a 503 and never "ok". Nothing here sends email.
  */
 import { s } from '../../_shared/community';
 import { doorGate, json, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
-import { OFFERS_TAB, saveOffer, saveReply, saveWants } from '../../_shared/goalOffers';
+import { OFFERS_TAB, saveOffer, saveWants } from '../../_shared/goalOffers';
 import { GOALS_TAB, prepareGoals, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
@@ -29,8 +28,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     const kinds: Record<string, () => Promise<{ ok: true; result: string } | { ok: false; status: number; error_code: string }>> = {
       details: () => saveGoalDetails(env, payload, submissionId),
       wants: () => saveWants(env, payload, submissionId),
-      offer: () => saveOffer(env, payload, submissionId),
-      reply: () => saveReply(env, payload)
+      offer: () => saveOffer(env, payload, submissionId)
     };
     const kind = s(payload.kind);
     if (kind) {
