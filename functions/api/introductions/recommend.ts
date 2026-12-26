@@ -1,7 +1,7 @@
 import { json,readJson } from '../../_shared/json';
 import { appendRecord } from '../../_shared/sheets';
 import { rankIntroductionCandidates, type AnthropicEnv } from '../../_shared/anthropic';
-import { scoreCandidates,introPairKey,involvesGoalWall,GOAL_WALL_REFUSAL,isIntroProof,type IntroContact,type IntroSubject } from '../../_shared/introScoring';
+import { scoreCandidates,introPairKey,involvesGoalWall,goalWallMatcher,GOAL_WALL_REFUSAL,isIntroProof,type IntroContact,type IntroSubject } from '../../_shared/introScoring';
 import { actor,contacts,introRows,normalizeSubject,formatError,fail,type IntroContext } from '../../_shared/introductions';
 
 type Env = IntroContext<import('../../_shared/introductions').IntroEnv & AnthropicEnv>;
@@ -22,7 +22,8 @@ export async function onRequestPost({request,env}:Env) {
       if (involvesGoalWall(people,subject.contact_id,subject.email)) return fail(GOAL_WALL_REFUSAL,409);
       proposed=scoreCandidates(subject,people,existing,{targeted:true}).map(({contact,score,breakdown})=>({a:subject,b:contact,score,breakdown}));
     } else {
-      const eligible=people.filter((c)=>!involvesGoalWall(people,c.email) && c.status==='active' && c.email && c.priority && c.person_type!=='media' && !isIntroProof(c.full_name,c.email,c.contact_id) && !String(c.tags||'').toLowerCase().split(',').map(x=>x.trim()).includes('no-intros'));
+      const onGoalWall=goalWallMatcher(people);
+      const eligible=people.filter((c)=>!onGoalWall(c.email) && c.status==='active' && c.email && c.priority && c.person_type!=='media' && !isIntroProof(c.full_name,c.email,c.contact_id) && !String(c.tags||'').toLowerCase().split(',').map(x=>x.trim()).includes('no-intros'));
       eligible.sort((a,b)=>(b.priority==='High'?2:b.priority==='Normal'?1:0)-(a.priority==='High'?2:a.priority==='Normal'?1:0) || a.contact_id.localeCompare(b.contact_id));
       const shortlist=eligible.slice(0,150);
       const seen=new Set(existing.map((r)=>introPairKey(String(r.person_a_id||''),String(r.person_b_id||''))));

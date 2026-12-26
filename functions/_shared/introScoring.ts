@@ -18,10 +18,15 @@ export const GOAL_WALL_TAG = 'nye-2027-goals';
 export const GOAL_WALL_REFUSAL = 'Introductions from the 2027 goal wall are sent by hand.';
 type Tagged = { contact_id?: unknown; email?: unknown; tags?: unknown };
 const onWall = (person: Tagged) => String(person.tags || '').toLowerCase().split(',').some((tag) => tag.trim() === GOAL_WALL_TAG);
+const key = (value: unknown) => String(value || '').trim().toLowerCase();
+/** Reads the wall members' ids and addresses once, for callers that ask about many people. */
+export function goalWallMatcher(people: readonly Tagged[]) {
+  const wall = new Set(people.filter(onWall).flatMap((person) => [key(person.contact_id), key(person.email)]).filter(Boolean));
+  return (...keys: unknown[]) => keys.some((value) => wall.has(key(value)));
+}
 /** True when any of these ids or addresses belongs to a goal-wall member. */
 export function involvesGoalWall(people: readonly Tagged[], ...keys: unknown[]) {
-  const wanted = new Set(keys.map((key) => String(key || '').trim().toLowerCase()).filter(Boolean));
-  return people.some((person) => onWall(person) && (wanted.has(String(person.contact_id || '').toLowerCase()) || wanted.has(String(person.email || '').trim().toLowerCase())));
+  return goalWallMatcher(people)(...keys);
 }
 
 const STOP = new Set('the and for with who this that from have they them will what where when about into your their need needs can are was were our you his her she he its'.split(' '));
