@@ -2,6 +2,7 @@ import { json, readJson } from '../../_shared/json';
 import { appendRecord, readTab } from '../../_shared/sheets';
 import { decryptTokenPayload } from '../../_shared/tokens';
 import { actor, introRows, contacts, formatError, fail, validEmail, type IntroContext } from '../../_shared/introductions';
+import { involvesGoalWall, GOAL_WALL_REFUSAL } from '../../_shared/introScoring';
 import type { AuthEnv } from '../../_shared/auth';
 
 type Guard = { idFromName(name: string): unknown; get(id: unknown): { fetch(request: Request): Promise<Response> } };
@@ -19,6 +20,8 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
     const allIntros = await introRows(env);
     const intro = allIntros.find((row) => row.intro_id === intro_id);
     if (!intro) return fail('Introduction not found.', 404);
+    const people = await contacts(env);
+    if (involvesGoalWall(people, intro.person_a_id, intro.person_a_email, intro.person_b_id, intro.person_b_email)) return fail(GOAL_WALL_REFUSAL, 409);
     const askFirst = intro.etiquette === 'ask_first';
     if (askFirst ? !['approved', 'permission_confirmed'].includes(String(intro.status)) : intro.status !== 'approved') return fail('This introduction is not ready to send.', 409);
     const stage = askFirst && intro.status === 'approved' ? 'permission' : 'introduction';
@@ -26,7 +29,6 @@ export async function onRequestPost({ request, env }: { request: Request; env: E
     if (allIntros.filter((row) => row.status === 'sent' && row.sent_from === user && String(row.sent_at || '').startsWith(dayStart)).length >= 10) return fail('Daily in-app introduction limit reached (10 per operator).', 429);
     const approval = (await readTab(env, 'approvals')).filter((row) => row.approval_id === intro.approval_id).at(-1);
     if (!approval || approval.status !== 'approved' || approval.source_entity_id !== intro_id || approval.approved_by !== intro.approved_by) return fail('Receiving-side owner approval could not be verified.', 409);
-    const people = await contacts(env);
     const b = people.find((person) => person.contact_id === intro.person_b_id);
     const a = String(intro.person_a_id || '').startsWith('external:') ? null : people.find((person) => person.contact_id === intro.person_a_id);
     if (!b || b.status !== 'active' || (a && a.status !== 'active') || [a,b].some((person) => person && String(person.tags || '').toLowerCase().includes('no-intros')) || !validEmail(b.email) || !validEmail(intro.person_a_email) || String(b.email).toLowerCase() !== String(intro.person_b_email).toLowerCase() || (a && String(a.email).toLowerCase() !== String(intro.person_a_email).toLowerCase())) return fail('Recipient details changed. Review this introduction again.', 409);

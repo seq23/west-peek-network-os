@@ -44,6 +44,11 @@ export async function loadFunctions() {
     community: await load('functions/_shared/community.mjs'),
     store: await load('functions/_shared/communityStore.mjs'),
     routes: {
+      'POST /api/introductions/candidates': (await load('functions/api/introductions/candidates.mjs')).onRequestPost,
+      'POST /api/introductions/recommend': (await load('functions/api/introductions/recommend.mjs')).onRequestPost,
+      'POST /api/introductions/draft': (await load('functions/api/introductions/draft.mjs')).onRequestPost,
+      'POST /api/introductions/submit': (await load('functions/api/introductions/submit.mjs')).onRequestPost,
+      'POST /api/introductions/send': (await load('functions/api/introductions/send.mjs')).onRequestPost,
       'GET /api/intake/forms/:slug': (await load('functions/api/intake/forms/[slug].mjs')).onRequestGet,
       'POST /api/intake/form-response': (await load('functions/api/intake/form-response.mjs')).onRequestPost,
       'POST /api/intake/give-take': (await load('functions/api/intake/give-take/index.mjs')).onRequestPost,

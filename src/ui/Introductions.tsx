@@ -33,7 +33,7 @@ export function Introductions({ contacts, introductions, initialContactId, onRef
   const [askSubject, setAskSubject] = useState('');
   const [askBody, setAskBody] = useState('');
   useEffect(() => { if (initialContactId) { setView('targeted'); setExternal(false); setPersonId(initialContactId); } }, [initialContactId]);
-  const selectable = filterContacts(contacts, 'active', query).filter((person) => person.email && !person.tags.includes('no-intros')).slice(0, 60);
+  const selectable = filterContacts(contacts, 'active', query).filter((person) => person.email && !person.tags.includes('no-intros') && !person.tags.includes('nye-2027-goals')).slice(0, 60);
   const subject: Subject = external ? { name: externalName, email: externalEmail, company: externalCompany } : { contact_id: personId };
   useEffect(() => {
     if (view !== 'targeted' || !need.trim() || (!external && !personId) || (external && (!externalName || !externalEmail))) { setMatches([]); return; }

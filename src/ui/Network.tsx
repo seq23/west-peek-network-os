@@ -221,7 +221,7 @@ function ContactDetail({ contact, mutationKey, onStatus, onFindIntro, onIntroPre
       </header>
       <div className="network-detail-signals">
         {contact.status === 'active' && onIntroPreference && <button type="button" className="btn small" disabled={busy} onClick={() => onIntroPreference(contact.contact_id, !contact.tags.includes('no-intros'))}>{contact.tags.includes('no-intros') ? 'Allow introductions' : 'Exclude from introductions'}</button>}
-        {contact.status === 'active' && onFindIntro && !contact.tags.includes('no-intros') && <button type="button" className="btn small" onClick={() => onFindIntro(contact.contact_id)}>Find an intro</button>}
+        {contact.status === 'active' && onFindIntro && !contact.tags.includes('no-intros') && !contact.tags.includes('nye-2027-goals') && <button type="button" className="btn small" onClick={() => onFindIntro(contact.contact_id)}>Find an intro</button>}
         <span className={`badge ${contact.priority === 'High' ? 'warn' : ''}`}>{contact.priority} priority</span>
         {contact.deal_flow_prospect === 'yes' && <span className="badge warn">Deal-flow prospect</span>}
         {contact.touch_needed && <span className="badge warn">Needs touch</span>}
