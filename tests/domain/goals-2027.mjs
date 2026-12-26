@@ -244,7 +244,22 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   // Remove me and Clear TEST take the extras with the goal.
   await op('POST', '/api/community/admin', { action: 'clear_test' });
   eq(rowsOf('goals_2027_extras').length, 1, 'the TEST extras are gone, the real one stays');
-  const removed = await op('POST', '/api/community/admin', { action: 'remove_person', email: 'detail@example.com', confirm: 'detail@example.com' });
+  const fetchSheet = world.google.fetch;
+  globalThis.fetch = (input, init) => {
+    if (String(input).endsWith(':batchUpdate') && JSON.parse(init.body).requests.some(
+      (request) => request.deleteDimension?.range.sheetId === world.google.state.ids.goals_2027_extras
+    )) {
+      return Promise.resolve(new Response('{}', { status: 503 }));
+    }
+    return fetchSheet(input, init);
+  };
+  const removal = { action: 'remove_person', email: 'detail@example.com', confirm: 'detail@example.com' };
+  try {
+    eq((await op('POST', '/api/community/admin', removal)).status, 503, 'an extras deletion outage fails removal');
+  } finally {
+    globalThis.fetch = fetchSheet;
+  }
+  const removed = await op('POST', '/api/community/admin', removal);
   eq([removed.data.deleted.goals_2027_extras, rowsOf('goals_2027_extras').length], [1, 0], 'remove me takes the details too');
 }
 
