@@ -76,9 +76,7 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
   const out: Record<string, number> = { form_responses: doomedResponses.length, give_take: doomedGt.length, intake_queue: doomedIntake.length };
   const goalIds = new Set(pick.goalIds || []);
   if (goalIds.size) {
-    const doomed = (await rows(env, 'goals_2027')).filter((r) => goalIds.has(s(r.record.goal_id)));
-    if (doomed.length) await deletePhysicalRows(env, 'goals_2027', doomed.map((r) => r.rowNumber));
-    out.goals_2027 = doomed.length;
+    // Keep the goal discoverable for a retry until its extras are gone.
     const extras = (await rows(env, 'goals_2027_extras')).filter((r) => goalIds.has(s(r.record.goal_id)));
     if (extras.length) await deletePhysicalRows(env, 'goals_2027_extras', extras.map((r) => r.rowNumber));
     out.goals_2027_extras = extras.length;
@@ -91,6 +89,12 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
     const doomed = (await rows(env, 'goals_2027_offers')).filter((r) => goalIds.has(s(r.record.goal_id)) || offerIds.has(s(r.record.offer_id)));
     if (doomed.length) await deletePhysicalRows(env, 'goals_2027_offers', doomed.map((r) => r.rowNumber));
     out.goals_2027_offers = doomed.length;
+  }
+  // The goal row goes last, after everything that hangs off it.
+  if (goalIds.size) {
+    const doomed = (await rows(env, 'goals_2027')).filter((r) => goalIds.has(s(r.record.goal_id)));
+    if (doomed.length) await deletePhysicalRows(env, 'goals_2027', doomed.map((r) => r.rowNumber));
+    out.goals_2027 = doomed.length;
   }
   // Only the named-test-entry clear (contacts) and the retention proof (its own TEST forms) pass these.
   if (contactIds.size) {

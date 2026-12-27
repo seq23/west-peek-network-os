@@ -244,7 +244,22 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   // Remove me and Clear TEST take the extras with the goal.
   await op('POST', '/api/community/admin', { action: 'clear_test' });
   eq(rowsOf('goals_2027_extras').length, 1, 'the TEST extras are gone, the real one stays');
-  const removed = await op('POST', '/api/community/admin', { action: 'remove_person', email: 'detail@example.com', confirm: 'detail@example.com' });
+  const fetchSheet = world.google.fetch;
+  globalThis.fetch = (input, init) => {
+    if (String(input).endsWith(':batchUpdate') && JSON.parse(init.body).requests.some(
+      (request) => request.deleteDimension?.range.sheetId === world.google.state.ids.goals_2027_extras
+    )) {
+      return Promise.resolve(new Response('{}', { status: 503 }));
+    }
+    return fetchSheet(input, init);
+  };
+  const removal = { action: 'remove_person', email: 'detail@example.com', confirm: 'detail@example.com' };
+  try {
+    eq((await op('POST', '/api/community/admin', removal)).status, 503, 'an extras deletion outage fails removal');
+  } finally {
+    globalThis.fetch = fetchSheet;
+  }
+  const removed = await op('POST', '/api/community/admin', removal);
   eq([removed.data.deleted.goals_2027_extras, rowsOf('goals_2027_extras').length], [1, 0], 'remove me takes the details too');
 }
 
@@ -260,15 +275,14 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const friend = { contact_id: 'friend', email: 'friend@example.com' };
   const headers = ['intro_id', 'status', 'person_a_id', 'person_a_email', 'person_a_name', 'person_b_id', 'person_b_email', 'person_b_name'];
   const rows = [intro('intro_wall', friend, wallMember), intro('intro_wall_a', { contact_id: 'external:wall@example.com', email: 'wall@example.com' }, friend)];
-  const need = 'raising capital seed investor';
-  world.google.state.tabs.introductions = [HEAD.introductions];
-  const found = await op('POST', '/api/introductions/candidates', { subject: { contact_id: 'friend' }, need_text: need });
-  const ids = found.data.candidates.map((c) => c.contact.contact_id);
-  ok(ids.includes('other') && !ids.includes(wallMember.contact_id), 'a wall member is never suggested; other contacts are');
   world.google.state.tabs.introductions = [HEAD.introductions, ...rows.map((r) => HEAD.introductions.map((h) => r[h] || ''))];
   ok(headers.every((h) => HEAD.introductions.includes(h)), 'the fake intro rows use real columns');
   world.env.INTRO_SEND_GUARD = { idFromName: () => 'x', get: () => ({ fetch: async () => { throw new Error('a goal-wall intro reached the send guard'); } }) };
 
+  const need = 'raising capital seed investor';
+  const found = await op('POST', '/api/introductions/candidates', { subject: { contact_id: 'friend' }, need_text: need });
+  const ids = found.data.candidates.map((c) => c.contact.contact_id);
+  ok(ids.includes('other') && !ids.includes(wallMember.contact_id), 'a wall member is never suggested; other contacts are');
   for (const route of ['candidates', 'recommend']) {
     const res = await op('POST', `/api/introductions/${route}`, { mode: 'targeted', subject: { contact_id: wallMember.contact_id }, need_text: need });
     eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `${route} refuses for a wall member`);
