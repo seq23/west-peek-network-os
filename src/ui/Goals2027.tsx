@@ -10,6 +10,7 @@ function OfferCard({ offer: o, busy, mark }: { offer: GoalOffer; busy: boolean; 
       <p className="muted">{o.helper_email} · {friendlyWhen(o.created_at)}</p>
     </div></div>
     <p>Their goal: {o.goal}</p>
+    <p style={{ overflowWrap: 'anywhere' }}>Needs help with: {o.need || 'Not said.'}</p>
     <p>{o.ways.length ? `Can help by: ${o.ways.join(', ')}.` : 'Did not say how they can help.'}</p>
     <p className="muted">{o.matched ? 'Matched.' : `Introduce ${o.helper_name} (${o.helper_email}) and ${o.owner_name} (${o.owner_email}) from your own email, then mark it Matched. Nothing is sent for you.`}</p>
     <div className="action-footer">
@@ -68,7 +69,7 @@ export function Goals2027Page() {
     {goals && <section aria-label="Offers of help" style={{ marginBottom: 24 }}>
       <h2>Offers of help{waiting ? ` (${waiting} to introduce)` : ''}</h2>
       {offers.length === 0
-        ? <div className="card empty-state"><p>No offers yet. When someone presses "I can help with that" on the wall, it is flagged here with their name and email.</p></div>
+        ? <div className="card empty-state"><p>No offers yet. When someone presses "I can help" on the wall, it is flagged here with their name and email.</p></div>
         : <div className="list">{sorted.map((o) => <OfferCard key={o.offer_id} offer={o} busy={busy === o.offer_id} mark={mark} />)}</div>}
     </section>}
     {goals && <h2>Goals</h2>}
@@ -83,6 +84,7 @@ export function Goals2027Page() {
           </div>
         </div>
         <p>{g.goal}</p>
+        {g.need && <p style={{ overflowWrap: 'anywhere' }}><strong>Needs help with:</strong> {g.need}</p>}
         {g.wants?.length > 0 && <p><strong>Would help most:</strong> {g.wants.join(', ')}</p>}
         {([['Would move it forward', g.next_step], ['Biggest pain point', g.pain_point], ['Industry', g.industry]] as const).map(([label, value]) => value ? <p key={label} style={{ overflowWrap: 'anywhere' }}><strong>{label}:</strong> {value}</p> : null)}
         {(g.work || g.linkedin || g.instagram || g.website) && <p className="muted" style={{ overflowWrap: 'anywhere' }}>{[g.work && `Work or school: ${g.work}`, g.linkedin && `LinkedIn: ${g.linkedin}`, g.instagram && `Instagram: ${g.instagram}`, g.website && `Website: ${g.website}`].filter(Boolean).join(' · ')}</p>}

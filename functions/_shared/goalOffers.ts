@@ -1,5 +1,5 @@
 /**
- * /nye (Scooter, 25 Dec 2026, evening flow): the tap-only questions, the one-tap "I can help with that"
+ * /nye (Scooter, 25 Dec 2026, evening flow): the tap-only questions, the one-tap "I can help"
  * and his Matched mark. The doors are functions/api/intake/goals-2027.ts (server to server) and
  * functions/api/goals-2027.ts (sign-in).
  *
@@ -8,10 +8,10 @@
  */
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv } from './communityStore';
-import { GOALS_FORM, GOALS_TAB, ownGoal, prepareGoals, saveGoalRow, WANTS_TAB } from './goals';
+import { GOALS_FORM, GOALS_TAB, NEEDS_TAB, ownGoal, prepareGoals, saveGoalRow, WANTS_TAB } from './goals';
 import { upsertSiteFormContact } from './siteFormIntake';
 
-export const OFFERS_TAB = 'goals_2027_offers';
+export const OFFERS_TAB = 'goals_2027_help_offers';
 export const WANTS: Record<string, string> = { workshop: 'A workshop on it', mastermind: 'A mastermind group around it', dinner: 'A dinner with the right people', pitch: 'Pitching it at a competition' };
 export const WAYS: Record<string, string> = { intro: 'Make an introduction', feedback: 'Give honest feedback', call: 'Share their experience on a call', advice: 'Offer advice' };
 
@@ -40,7 +40,7 @@ export async function saveWants(env: CommunityEnv, payload: Row, submissionId: s
 }
 
 /**
- * "I can help with that", one tap. The helper is whoever holds their own goal's reference AND email,
+ * "I can help", one tap. The helper is whoever holds their own goal's reference AND email,
  * so their name, address and ways come from that record and nothing a caller types is carried.
  */
 export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: string) {
@@ -58,10 +58,12 @@ export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: s
     return { ok: true as const, result: 'duplicate_ignored' };
   }
   const answers = (await rows(env, WANTS_TAB)).find((r) => s(r.record.goal_id) === s(helper.goal_id))?.record;
+  // What they said they need, so goal, need and helper sit on one row. Trouble reading it never loses the offer.
+  const need = await rows(env, NEEDS_TAB).then((all) => s(all.find((r) => s(r.record.goal_id) === goalId)?.record.need), () => '');
   const now = new Date().toISOString();
   await append(env, OFFERS_TAB, {
     offer_id: `offer_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`, created_at: now, updated_at: now, submission_id: submissionId,
-    goal_id: goalId, helper_goal_id: s(helper.goal_id), goal_owner_name: s(goal.name), goal: s(goal.goal),
+    goal_id: goalId, helper_goal_id: s(helper.goal_id), goal_owner_name: s(goal.name), goal: s(goal.goal), need,
     helper_name: s(helper.name), helper_email: email, how_they_can_help: labels(answers?.ways, WAYS).join(', '),
     test: truthy(payload.test) || truthy(helper.test) ? 'true' : ''
   });
@@ -69,13 +71,13 @@ export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: s
 }
 
 /** One offer as the partners' view shows it. `ways` are the helper's latest answer, else the one saved with the offer. */
-export function offerForPartner(offer: Row, goal: Row | undefined, answers: Row | undefined) {
+export function offerForPartner(offer: Row, goal: Row | undefined, answers: Row | undefined, needed?: Row) {
   const latest = labels(answers?.ways, WAYS);
   return {
     offer_id: s(offer.offer_id), goal_id: s(offer.goal_id), created_at: s(offer.created_at),
     helper_name: s(offer.helper_name), helper_email: s(offer.helper_email),
     ways: latest.length ? latest : s(offer.how_they_can_help).split(', ').filter(Boolean),
-    owner_name: s(goal?.name) || s(offer.goal_owner_name), owner_email: s(goal?.email), goal: s(goal?.goal) || s(offer.goal),
+    owner_name: s(goal?.name) || s(offer.goal_owner_name), owner_email: s(goal?.email), goal: s(goal?.goal) || s(offer.goal), need: s(offer.need) || s(needed?.need),
     // Read loosely, so "yes" typed straight into the sheet counts too.
     matched: truthy(offer.matched), test: truthy(offer.test)
   };

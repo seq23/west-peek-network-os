@@ -1,8 +1,8 @@
 /**
  * The joinwestpeek.com/nye door (server to server, shared secret, no session).
  *   GET  [?include_test=1]  ->  { ok, count, helping: true,
- *                                 goals: [{ goal_id, goal, label, open_to_intros, matched }] }   the public wall
- *   POST { submission_id, host, name, email, city, describe, goal, intro_opt_in,
+ *                                 goals: [{ goal_id, goal, label, need?, open_to_intros, matched }] }   the public wall (need: open goals only)
+ *   POST { submission_id, host, name, email, city, describe, goal, need, intro_opt_in,
  *          offer_help, wall_status, test }  ->  { ok, card: { goal_id, goal, label }, wall_status }
  *   POST { kind: 'details', submission_id, email, next_step, pain_point, industry, work, linkedin, instagram, website }  ->  { ok }
  *   POST { kind: 'wants', submission_id, email, wants: [], ways: [] }  ->  { ok }
@@ -13,7 +13,7 @@
 import { s } from '../../_shared/community';
 import { doorGate, json, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 import { OFFERS_TAB, saveOffer, saveWants } from '../../_shared/goalOffers';
-import { GOALS_TAB, prepareGoals, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
+import { GOALS_TAB, NEEDS_TAB, prepareGoals, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
@@ -50,8 +50,8 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   if (refused) return refused;
   try {
     await prepareGoals(env);
-    const [records, offers] = await Promise.all([rows(env, GOALS_TAB), rows(env, OFFERS_TAB)]);
-    return json({ ok: true, ...wallView(records.map((r) => r.record), new URL(request.url).searchParams.get('include_test') === '1', offers.map((r) => r.record)) });
+    const [records, offers, needs] = await Promise.all([rows(env, GOALS_TAB), rows(env, OFFERS_TAB), rows(env, NEEDS_TAB)]);
+    return json({ ok: true, ...wallView(records.map((r) => r.record), new URL(request.url).searchParams.get('include_test') === '1', offers.map((r) => r.record), needs.map((r) => r.record)) });
   } catch (error) {
     return storeUnavailable(error);
   }
