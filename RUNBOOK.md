@@ -67,7 +67,14 @@ sheet app".
 - **A goal is saved last:** member, then need and marker, then the goal row, so a failed save never leaves a goal
   without its need. A save that fails and is never retried can leave a need row with no goal row; it holds no name
   or email, and it is never shown.
-- A row with no `goal_id` is not counted or shown.
+- **A row typed by hand with no `goal_id`** is not counted and not on the public wall. The partners' screen lists it
+  first, with **Hide from this list**; hiding adds an actions line and writes nothing into the row. The line is matched
+  to the row by its email, name, goal and `created_at`, so editing one of those cells lists the row again.
+- **The app adds rows, it does not rewrite them**, for the goal tabs and for a contact who already exists: a changed
+  answer (`goals_2027_extras`, `goals_2027_wants`, `goals_2027_needs`) or a changed contact is a newer row with the
+  same `goal_id` or `contact_id`, and the newest by `updated_at` is the one read. So one person can have several rows.
+  To change a value by hand, edit that newest row. Deletes still remove rows by row number (Remove a person, Clear TEST
+  entries, retention): run those while nobody else is sorting or deleting rows in the sheet.
 - **Hide and put back add a line, they never rewrite the goal (28 Dec 2026):** each press appends one row to
   `goals_2027_actions` (`goal_id`, `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins,
   so rows moving or a sorted tab change nothing. A tie, an action other than `shown`, or a hidden line with no
@@ -85,7 +92,9 @@ sheet app".
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.
   It lands flagged on the screen and as a row in `goals_2027_help_offers` (who, their email, the goal, what they said they need, how they can help).
-  The partner writes the introduction by hand and presses Mark Matched (or types `yes` in the `matched` column).
+  The partner writes the introduction by hand and presses Mark Matched, which adds a `matched` or `unmatched` line to
+  `goals_2027_actions`; the offer row is not rewritten, so its `matched` cell no longer changes. Typing `yes` in that
+  cell still counts for an offer nobody has pressed the button on; after a press, the newest line wins.
 - **No automated introductions for the wall:** a contact tagged `nye-2027-goals` is never suggested, drafted,
   submitted or sent an introduction (`functions/_shared/introScoring.ts`). This includes a person who was already in
   the network and then added a goal.

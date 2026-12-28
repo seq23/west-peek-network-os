@@ -7,19 +7,20 @@
 import { s, truthy } from '../_shared/community';
 import { json, operator, rows, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
 import { labels, offerForPartner, OFFERS_TAB, setMatched, WANTS } from '../_shared/goalOffers';
-import { ACTIONS_TAB, GOAL_EXTRAS_TAB, GOALS_TAB, NEEDS_TAB, onePerGoal, prepareGoals, setWallStatus, WANTS_TAB, wallLabel } from '../_shared/goals';
+import { ACTIONS_TAB, byGoal, GOAL_EXTRAS_TAB, GOALS_TAB, NEEDS_TAB, onePerGoal, prepareGoals, setWallStatus, typedGoals, WANTS_TAB, wallLabel, withMarks } from '../_shared/goals';
 
 export async function onRequestGet({ request, env }: { request: Request; env: CommunityEnv }) {
   const user = await operator(request, env);
   if (user instanceof Response) return user;
   try {
     await prepareGoals(env);
-    const extras = new Map((await rows(env, GOAL_EXTRAS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
-    const answers = new Map((await rows(env, WANTS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
-    const offers = (await rows(env, OFFERS_TAB)).map((r) => r.record);
-    const needs = new Map((await rows(env, NEEDS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
+    const extras = byGoal((await rows(env, GOAL_EXTRAS_TAB)).map((r) => r.record));
+    const answers = byGoal((await rows(env, WANTS_TAB)).map((r) => r.record));
+    const needs = byGoal((await rows(env, NEEDS_TAB)).map((r) => r.record));
     const actions = (await rows(env, ACTIONS_TAB)).map((r) => r.record);
-    const records = onePerGoal((await rows(env, GOALS_TAB)).map((r) => r.record), actions);
+    const offers = withMarks((await rows(env, OFFERS_TAB)).map((r) => r.record), actions);
+    const sheet = (await rows(env, GOALS_TAB)).map((r) => r.record);
+    const records = onePerGoal(sheet, actions);
     const byId = new Map(records.map((r) => [s(r.goal_id), r]));
     const goals = records.map((record) => {
       const id = s(record.goal_id);
@@ -28,7 +29,9 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
       const matched = offers.some((o) => s(o.goal_id) === id && truthy(o.matched));
       return { ...record, need: s(needs.get(id)?.need), offer_help, work, linkedin, instagram, website, next_step, pain_point, industry, wants: labels(wants, WANTS), matched, label: wallLabel(record) };
     }).reverse();
-    return json({ ok: true, goals, offers: offers.map((o) => offerForPartner(o, byId.get(s(o.goal_id)), answers.get(s(o.helper_goal_id)), needs.get(s(o.goal_id)))).reverse() });
+    // Rows typed by hand have no goal_id: listed first, so a partner sees them.
+    const typed = (await typedGoals(sheet, actions)).map((record) => ({ ...record, need: '', offer_help: '', wants: [], matched: false, label: '' })).reverse();
+    return json({ ok: true, goals: [...typed, ...goals], offers: offers.map((o) => offerForPartner(o, byId.get(s(o.goal_id)), answers.get(s(o.helper_goal_id)), needs.get(s(o.goal_id)))).reverse() });
   } catch (error) {
     return storeUnavailable(error);
   }

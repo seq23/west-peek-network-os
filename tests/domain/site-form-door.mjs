@@ -173,17 +173,27 @@ const guardFor = async (submissionId) => ({ replay_id: `r_${submissionId}`, prov
   equal(sheet2.recordsOf('provider_replay_guard').length, 1, 'no second guard row');
 }
 
-// 4. An email that already has a contact: updated in place, the rest of the row kept.
+// 4. An email that already has a contact: a newer row for the same person, no row written over.
 {
   const sheet = fakeSheets({ contacts: [{ contact_id: 'c_a', email: 'a@example.test' }, { contact_id: 'c_known', email: 'founder@example.test', full_name: 'Known Name', relationship_owner: 'Scooter', tags: 'Existing' }] });
   const res = await post(sheet);
   equal(res.body.result, 'updated', 'an existing email is updated');
   const rows = sheet.recordsOf('contacts');
-  equal(rows.length, 2, 'no new row for an existing email');
-  equal(rows[1].contact_id, 'c_known', 'the same contact keeps its id');
-  equal(rows[1].relationship_owner, 'Scooter', 'the owner is kept');
-  ok(rows[1].tags.includes('Existing'), 'existing tags are kept');
+  equal(rows.length, 3, 'one newer row for an existing email');
+  equal(rows[2].contact_id, 'c_known', 'the same contact keeps its id');
+  equal(rows[2].relationship_owner, 'Scooter', 'the owner is kept');
+  ok(rows[2].tags.includes('Existing'), 'existing tags are kept');
+  equal(rows[1].tags, 'Existing', 'the older row is not written over');
   equal(rows[0].contact_id, 'c_a', 'the other contact is untouched');
+  ok(!sheet.log.some((c) => c.kind === 'update' && c.tab === 'contacts'), 'no contact row is written over');
+
+  // An archived person who sends a form again stays archived: the newest row says how they stand.
+  const gone = fakeSheets({ contacts: [
+    { contact_id: 'c_gone', email: 'founder@example.test', tags: 'Existing', updated_at: '2026-01-01T00:00:00.000Z' },
+    { contact_id: 'c_gone', email: 'founder@example.test', tags: 'Existing', status: 'archived', updated_at: '2026-02-01T00:00:00.000Z' }
+  ] });
+  equal((await post(gone)).body.contact_id, 'c_gone', 'no second person');
+  equal(gone.recordsOf('contacts').at(-1).status, 'archived', 'their newest row is still archived');
   ok(sheet.log.some((c) => c.kind === 'row' && c.tab === 'contacts' && c.row === 3), 'only the matched row is read in full');
   ok(!sheet.log.some((c) => c.kind === 'read_whole'), 'contacts is never read whole on update');
 }

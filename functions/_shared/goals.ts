@@ -7,8 +7,8 @@
  *
  * The public wall only ever gets the goal, the role and the city, never a name, an email or a record.
  */
-import { s, truthy } from './community';
-import { append, rows, update, type CommunityEnv, type Physical } from './communityStore';
+import { s, truthy, latestById } from './community';
+import { append, rows, type CommunityEnv, type Physical } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
 import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
@@ -70,21 +70,42 @@ export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(
 
 const lineTime = (line: Row) => Date.parse(s(line.at));
 
-/** What the actions tab says about each goal. The newest line wins, whatever order the tab is in. Only the word
- *  "shown" shows a goal; on a tie, or a "hidden" line whose time cannot be read, hidden wins. */
-function wallActions(actions: Row[]) {
-  const latest = new Map<string, { status: WallStatus; at: number }>();
-  for (const line of actions) {
-    const id = s(line.goal_id);
-    if (!id || s(line.offer_id)) continue;
-    const status: WallStatus = s(line.action) === 'shown' ? 'shown' : 'hidden';
+/** The newest line per thing, whatever order the tab is in. Only the word `on` turns it on, and only with a
+ *  time that can be read; on a tie, or for an "off" line whose time cannot be read, off wins. */
+function newest(lines: Row[], keyOf: (line: Row) => string, on: string) {
+  const latest = new Map<string, { on: boolean; at: number }>();
+  for (const line of lines) {
+    const key = keyOf(line);
+    if (!key) continue;
+    const isOn = s(line.action) === on;
     const time = lineTime(line);
-    const at = Number.isNaN(time) ? (status === 'hidden' ? Infinity : -Infinity) : time;
-    const seen = latest.get(id);
-    if (!seen || at > seen.at || (at === seen.at && status === 'hidden')) latest.set(id, { status, at });
+    // An "on" line with no readable time is no line at all: it must not lift a hide kept in the goal's own cell.
+    if (isOn && Number.isNaN(time)) continue;
+    const at = Number.isNaN(time) ? Infinity : time;
+    const seen = latest.get(key);
+    if (!seen || at > seen.at || (at === seen.at && !isOn)) latest.set(key, { on: isOn, at });
   }
   return latest;
 }
+
+/** What the actions tab says about each goal. A line with an offer_id is about an offer, not the goal. */
+const wallActions = (actions: Row[]) => new Map<string, WallStatus>(
+  [...newest(actions, (line) => (s(line.offer_id) ? '' : s(line.goal_id)), 'shown')].map(([id, now]) => [id, now.on ? 'shown' : 'hidden']));
+
+/** Each offer with its Matched mark as the lines have it. An offer with no line keeps its own cell. */
+export function withMarks(offers: Row[], actions: Row[]) {
+  const marks = newest(actions, (line) => s(line.offer_id), 'matched');
+  return offers.map((offer) => {
+    const now = marks.get(s(offer.offer_id));
+    return now ? { ...offer, matched: now.on ? 'yes' : '' } : offer;
+  });
+}
+
+/** A time later than every line this press could see for one thing, so two isolates a few milliseconds apart never tie. */
+export const lineAfter = (lines: Row[]) => new Date(Math.max(Date.now(), ...lines.map(lineTime).filter(Number.isFinite).map((time) => time + 1))).toISOString();
+
+/** A side tab has one newer row per change; the newest speaks for the goal. */
+export const byGoal = (records: Row[]) => new Map(latestById(records, 'goal_id').map((record) => [s(record.goal_id), record]));
 
 /** One row per goal, with where it stands now: every reader of wall_status comes through here. A goal with no
  *  line keeps its own cell, so a goal hidden before the actions tab stays hidden. Two saves of one submission
@@ -99,17 +120,31 @@ export function onePerGoal(records: Row[], actions: Row[]) {
   const latest = wallActions(actions);
   return [...byId].map(([id, record]) => {
     const now = latest.get(id);
-    return now ? { ...record, wall_status: now.status } : record;
+    return now ? { ...record, wall_status: now } : record;
   });
+}
+
+const digest = async (text: string) => [...new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text)))]
+  .slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('');
+
+/** A goal somebody typed straight into the sheet has no goal_id: it is never on the wall or counted, and only
+ *  the partners' list shows it, until one of them hides it. Its key is made from what the row says, so nothing
+ *  is written into the row. */
+export async function typedGoals(records: Row[], actions: Row[]) {
+  const status = wallActions(actions);
+  const typed = await Promise.all(records.filter((r) => !s(r.goal_id) && s(r.goal))
+    .map(async (r) => ({ ...r, goal_id: `typed_${await digest(JSON.stringify([r.email, r.name, r.goal, r.created_at]))}`, typed: true })));
+  // The same words typed twice are one card.
+  return [...new Map(typed.map((r) => [r.goal_id, r])).values()].filter((r) => status.get(r.goal_id) !== 'hidden');
 }
 
 /** The public wall: newest first, the newest `perRole` of EACH role, open to introductions or not, so
  *  neither the role filter nor the helper's list loses a card to busier ones. A partner's "hidden" leaves
  *  the count too; "held" is counted only. `offers` adds one Matched mark per card, never a person. */
 export function wallView(records: Row[], actions: Row[], includeTest: boolean, offers: Row[] = [], needs: Row[] = [], told: Row[] = [], perRole = 40) {
-  const needOf = new Map(needs.map((n) => [s(n.goal_id), s(n.need)]));
+  const needOf = byGoal(needs);
   const wasTold = new Set(told.filter((t) => truthy(t.told)).map((t) => s(t.goal_id)));
-  const matched = new Set(offers.filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
+  const matched = new Set(withMarks(offers, actions).filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
   const counted = onePerGoal(records, actions).filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
   const taken = new Map<string, number>();
   const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse()
@@ -122,7 +157,7 @@ export function wallView(records: Row[], actions: Row[], includeTest: boolean, o
     .map((r) => {
       const open = s(r.intro_opt_in) === 'yes';
       // Ticking the box was the older form's yes to showing it; otherwise only the marker says they were told.
-      const need = open || wasTold.has(s(r.goal_id)) ? needOf.get(s(r.goal_id)) || '' : '';
+      const need = open || wasTold.has(s(r.goal_id)) ? s(needOf.get(s(r.goal_id))?.need) : '';
       return { ...wallCard(r), need, open_to_intros: open, matched: matched.has(s(r.goal_id)) };
     });
   return { count: counted.length, goals, helping: true };
@@ -166,12 +201,13 @@ export async function readGoalTabs(env: CommunityEnv, tabs: readonly SheetTab[],
   }
 }
 
-/** One row per goal on a side tab, written over. `known` is that tab as this request just read it. */
+/** One goal's answers on a side tab. A change is a newer row, so no row is ever written over; `known` is that
+ *  tab as this request just read it. */
 export async function saveGoalRow(env: CommunityEnv, tab: SheetTab, goalId: string, values: Row, known: Physical[]) {
+  const row = byGoal(known.map((r) => r.record)).get(goalId);
+  if (row && Object.entries(values).every(([key, value]) => s(row[key]) === s(value))) return;
   const now = new Date().toISOString();
-  const row = known.find((r) => s(r.record.goal_id) === goalId);
-  if (row) await update(env, tab, row, { ...row.record, ...values, updated_at: now });
-  else await append(env, tab, { goal_id: goalId, created_at: now, updated_at: now, ...values });
+  await append(env, tab, { ...row, goal_id: goalId, created_at: s(row?.created_at) || now, updated_at: now, ...values });
 }
 
 /** The need, then the marker: a marker that fails to save leaves the need off the wall, never on it. */
@@ -188,11 +224,8 @@ export function ownGoal(goals: Physical[], emailValue: unknown, reference: strin
   return goals.find((r) => s(r.record.submission_id) === reference && s(r.record.email).toLowerCase() === email);
 }
 
-/** One goal_id for one submission_id, so a retry after a failed save writes over its own side rows. */
-async function goalIdOf(submissionId: string) {
-  const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(submissionId));
-  return `goal_${[...new Uint8Array(sum)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-}
+/** One goal_id for one submission_id, so a retry after a failed save finds its own side rows. */
+const goalIdOf = async (submissionId: string) => `goal_${await digest(submissionId)}`;
 
 /** The member, then the need and its marker, then the goal row: a goal is never on the sheet without the
  *  need sent with it. A retry with the same submission_id returns the first row. */
@@ -241,7 +274,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
     wall_status: s(payload.wall_status) === 'shown' ? 'shown' : 'held',
     test: goal.test ? 'true' : ''
   };
-  // Rows left by an earlier try of this submission are written over, not doubled.
+  // What an earlier try of this submission already saved is not saved twice.
   await saveNeed(env, record.goal_id, goal, tabs[NEEDS_TAB], tabs[NEED_TOLD_TAB]);
   await append(env, GOALS_TAB, record);
   if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' }, tabs[GOAL_EXTRAS_TAB]);
@@ -277,14 +310,13 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
  */
 export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden', by: string): Promise<'changed' | 'gone' | 'unconfirmed'> {
   await prepareGoals(env);
-  if (!goalId || !(await rows(env, GOALS_TAB)).some((r) => s(r.record.goal_id) === goalId)) return 'gone';
+  const goals = goalId ? (await rows(env, GOALS_TAB)).map((r) => r.record) : [];
+  if (!goals.some((r) => s(r.goal_id) === goalId) && !(await typedGoals(goals, [])).some((r) => r.goal_id === goalId)) return 'gone';
   const lines = async () => (await rows(env, ACTIONS_TAB)).map((r) => r.record);
-  // Later than every line this press could see, so two isolates a few milliseconds apart never tie.
-  const seen = (await lines()).filter((l) => s(l.goal_id) === goalId).map(lineTime).filter(Number.isFinite);
-  const at = new Date(Math.max(Date.now(), ...seen.map((time) => time + 1))).toISOString();
+  const at = lineAfter((await lines()).filter((l) => s(l.goal_id) === goalId && !s(l.offer_id)));
   try {
     await append(env, ACTIONS_TAB, { action_id: `act_${crypto.randomUUID()}`, goal_id: goalId, action: status, at, by });
-    if (wallActions(await lines()).get(goalId)?.status === status) return 'changed';
+    if (wallActions(await lines()).get(goalId) === status) return 'changed';
   } catch (error) {
     console.error('wall status', JSON.stringify({ goalId, detail: String(error).slice(0, 300) }));
   }
