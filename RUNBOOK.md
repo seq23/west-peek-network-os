@@ -68,6 +68,9 @@ sheet app".
   without its need. A save that fails and is never retried can leave a need row with no goal row; it holds no name
   or email, and it is never shown.
 - A row with no `goal_id` is not counted or shown.
+- **Hide and put back check the row:** the goal is found by `goal_id` right before the write and read again after it. If
+  rows moved in between, the other goal's two cells are put back and the write is made again; if it still cannot be
+  confirmed the screen shows an error, never a success. Check the list before trying again.
 - **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.
