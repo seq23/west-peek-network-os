@@ -82,7 +82,7 @@ export function Goals2027Page() {
         <div className="record-header">
           <div>
             <h2>{g.name || 'No name'}{g.test ? ' (TEST)' : ''}{g.matched ? ' · Matched' : ''}{flagged ? ` · 🚩 ${flagged} offer${flagged === 1 ? '' : 's'} of help` : ''}</h2>
-            <p className="muted">{[g.email, g.city, g.describe, friendlyWhen(g.created_at)].filter(Boolean).join(' · ')}</p>
+            <p className="muted">{[g.email, g.city, g.describe, friendlyWhen(g.created_at, '')].filter(Boolean).join(' · ')}</p>
           </div>
         </div>
         <p>{g.goal}</p>
