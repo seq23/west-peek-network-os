@@ -16,3 +16,5 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run validate:everything -- --tier=1
+      # What Cloudflare Pages runs on deploy (tsc -b && vite build): a change that cannot deploy is never green.
+      - run: npm run build
