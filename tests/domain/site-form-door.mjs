@@ -81,9 +81,13 @@ function fakeSheets({ contacts = [], guard = [], fail = () => false, tokenDown =
       log.push(call);
       if (fail(call)) return reply({ error: 'down' }, 500);
       const row = JSON.parse(init.body).values[0];
-      tabs[tab].push(row);
+      // As Google does it (measured 28 Dec 2026): after a blank row, a wide range starts the new row
+      // beside the last block of cells; a column A range always starts in column A.
+      const broken = a1 !== 'A:A' && tabs[tab].some((r) => !r.some(Boolean));
+      const from = broken ? tabs[tab].at(-1).lastIndexOf('') + 1 : 0;
+      tabs[tab].push([...Array(from).fill(''), ...row]);
       const n = tabs[tab].length;
-      return reply({ updates: { updatedRange: `${tab}!A${n}:${colLetter(row.length)}${n}`, updatedData: { values: [row] } } });
+      return reply({ updates: { updatedRange: `${tab}!${colLetter(from + 1)}${n}:${colLetter(row.length)}${n}`, updatedData: { values: [row] } } });
     }
     const m = a1.match(/^([A-Z]+)(\d*):([A-Z]+)(\d*)$/);
     const whole = !m[2];
@@ -196,6 +200,17 @@ const guardFor = async (submissionId) => ({ replay_id: `r_${submissionId}`, prov
   equal(gone.recordsOf('contacts').at(-1).status, 'archived', 'their newest row is still archived');
   ok(sheet.log.some((c) => c.kind === 'row' && c.tab === 'contacts' && c.row === 3), 'only the matched row is read in full');
   ok(!sheet.log.some((c) => c.kind === 'read_whole'), 'contacts is never read whole on update');
+}
+
+// 4b. A blank row in the tab (28 Dec 2026): the next contacts still start in column A, one under the other.
+{
+  const sheet = fakeSheets({ contacts: [{ contact_id: 'c_one', email: 'one@example.test' }] });
+  sheet.tabs.contacts.push(sheet.tabs.contacts[0].map(() => ''), sheet.tabs.contacts[0].map((h) => (h === 'contact_id' ? 'c_two' : h === 'email' ? 'two@example.test' : h === 'phone' ? '' : 'x')));
+  for (const email of ['three@example.test', 'four@example.test']) {
+    const res = await post(sheet, { payload: { email } });
+    equal(res.status, 200, `${email} is saved`);
+  }
+  equal(sheet.recordsOf('contacts').slice(-2).map((c) => c.email).join(','), 'three@example.test,four@example.test', 'both people can be read back under the headers');
 }
 
 // 5. The guard fails after the contact is saved: still a saved submission.
