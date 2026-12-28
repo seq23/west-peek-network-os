@@ -64,6 +64,17 @@ export function wallLabel(record: Row) {
 
 export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(record.goal), label: wallLabel(record) });
 
+/** One row per goal. Two saves of one submission at the same moment leave two rows with one goal_id, and
+ *  a hidden copy speaks for both. A row with no goal_id is not a goal (blanked or half typed). */
+export function onePerGoal(records: Row[]) {
+  const byId = new Map<string, Row>();
+  for (const record of records) {
+    const id = s(record.goal_id);
+    if (id && (!byId.has(id) || s(record.wall_status) === 'hidden')) byId.set(id, record);
+  }
+  return [...byId.values()];
+}
+
 /** The public wall: newest first, the newest `perRole` of EACH role, open to introductions or not, so
  *  neither the role filter nor the helper's list loses a card to busier ones. A partner's "hidden" leaves
  *  the count too; "held" is counted only. `offers` adds one Matched mark per card, never a person. */
@@ -71,8 +82,7 @@ export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [
   const needOf = new Map(needs.map((n) => [s(n.goal_id), s(n.need)]));
   const wasTold = new Set(told.filter((t) => truthy(t.told)).map((t) => s(t.goal_id)));
   const matched = new Set(offers.filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
-  // A row with no goal_id is not a goal (a blanked or half-typed row on the sheet).
-  const counted = records.filter((r) => s(r.goal_id) && s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
+  const counted = onePerGoal(records).filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
   const taken = new Map<string, number>();
   const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse()
     .filter((r) => {
@@ -218,8 +228,9 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
 
 export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden') {
   await prepareGoals(env);
-  const row = (await rows(env, GOALS_TAB)).find((r) => s(r.record.goal_id) === goalId);
-  if (!row) return false;
-  await update(env, GOALS_TAB, row, { ...row.record, wall_status: status, updated_at: new Date().toISOString() });
-  return true;
+  // Every copy of the goal, so "Take off the wall" never leaves one public.
+  const copies = goalId ? (await rows(env, GOALS_TAB)).filter((r) => s(r.record.goal_id) === goalId) : [];
+  const updated_at = new Date().toISOString();
+  for (const row of copies) await update(env, GOALS_TAB, row, { ...row.record, wall_status: status, updated_at });
+  return copies.length > 0;
 }
