@@ -620,4 +620,84 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(world.google.state.tabs.goals_2027.at(-1).every((cell) => !cell), 'and the blank row is left as it was');
 }
 
+// Sheets writes by row number, so a row removed above (Remove a person, Clear test entries, a hand
+// delete) slides everyone up while a hide or put-back is being written (review, 28 Dec 2026).
+{
+  const three = async () => {
+    world = freshWorld();
+    for (const [id, goal] of [['top_1', 'Run a race'], ['mid_1', 'Learn to swim'], ['low_1', 'Open a studio']]) await submit({ submission_id: id, email: `${id}@example.com`, goal });
+  };
+  const stored = (goal) => rowsOf('goals_2027').find((r) => r.goal === goal);
+  const idOf = (goal) => stored(goal).goal_id;
+  const set = (id, wall_status) => op('POST', '/api/goals-2027', { goal_id: id, wall_status });
+  const removeRow = (goal) => { const t = world.google.state.tabs.goals_2027; t.splice(t.findIndex((r) => r.includes(goal)), 1); };
+  // `act` stands in for the nth and later writes to the goals tab, for `times` of them.
+  const onWrite = (act, { from = 1, times = 1 } = {}) => {
+    const real = world.google.fetch;
+    let seen = 0;
+    globalThis.fetch = async (input, init = {}) => {
+      const url = String(input.url || input);
+      const write = url.includes('sheets.googleapis.com') && (init.method || 'GET') !== 'GET' && (decodeURIComponent(url) + (init.body || '')).includes('goals_2027');
+      if (write && ++seen >= from && seen < from + times) return act(() => real(input, init));
+      return real(input, init);
+    };
+  };
+
+  await three();
+  let neighbour = stored('Open a studio');
+  onWrite((send) => { removeRow('Run a race'); return send(); });
+  eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'a hide while a row above is removed still lands');
+  eq(stored('Learn to swim').wall_status, 'hidden', 'on the goal that was picked');
+  eq(stored('Open a studio'), neighbour, 'and the next person\'s row is exactly as it was');
+
+  await three();
+  await set(idOf('Learn to swim'), 'hidden');
+  neighbour = stored('Open a studio');
+  onWrite((send) => { removeRow('Run a race'); return send(); });
+  eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back while a row above is removed');
+  eq(stored('Learn to swim').wall_status, 'shown', 'the picked goal is back');
+  eq(stored('Open a studio'), neighbour, 'and the next person\'s row is exactly as it was');
+
+  await three();
+  onWrite((send) => { removeRow('Run a race'); return send(); });
+  eq((await set(idOf('Open a studio'), 'hidden')).status, 200, 'the last row slides up too');
+  eq(stored('Open a studio').wall_status, 'hidden', 'and is found again');
+  eq(world.google.state.tabs.goals_2027.slice(3).flat().filter(Boolean), [], 'with nothing left behind on the empty row');
+
+  await three();
+  neighbour = stored('Open a studio');
+  const gone = idOf('Learn to swim');
+  onWrite((send) => { removeRow('Learn to swim'); return send(); });
+  eq((await set(gone, 'hidden')).status, 404, 'the picked goal itself removed mid-write: no success');
+  eq(stored('Open a studio'), neighbour, 'and the row that took its place is exactly as it was');
+
+  // Someone keeps changing it back: never answered as done.
+  await three();
+  const id = idOf('Learn to swim');
+  onWrite(async (send) => {
+    const answer = await send();
+    const [header, ...sheet] = world.google.state.tabs.goals_2027;
+    sheet[1][header.indexOf('wall_status')] = 'shown';
+    return answer;
+  }, { times: Infinity });
+  let res = await set(id, 'hidden');
+  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a change that will not stick is not reported as done');
+  eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
+
+  // The read after the write fails: unknown, so not done.
+  await three();
+  onWrite(async (send) => { const answer = await send(); world.google.state.failReads.push(400); return answer; });
+  res = await set(idOf('Learn to swim'), 'hidden');
+  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a write that cannot be checked is not reported as done');
+  eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
+
+  // Two copies of one goal change in one write, so one can never be left behind.
+  await three();
+  const sheet = world.google.state.tabs.goals_2027;
+  sheet.push([...sheet[2]]);
+  onWrite(() => new Response('{}', { status: 500 }), { from: 2, times: Infinity });
+  eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'both copies, one write');
+  eq(rowsOf('goals_2027').filter((r) => r.goal === 'Learn to swim').map((r) => r.wall_status), ['hidden', 'hidden'], 'neither copy is left public');
+}
+
 console.log(`goals-2027: ${checks} checks passed`);

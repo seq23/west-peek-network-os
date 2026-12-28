@@ -153,6 +153,20 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       });
       return reply(200, { valueRanges });
     }
+    if (path === '/values:batchUpdate' && method === 'POST') {
+      // All ranges in one request, applied together.
+      for (const { range, values } of body.data) {
+        const { tab, startRow, startCol } = parseRange(range);
+        const rows = state.tabs[tab];
+        if (!rows) return reply(400, { error: { message: `Unable to parse range: ${tab}` } });
+        values.forEach((r, i) => {
+          const at = startRow - 1 + i;
+          while (rows.length <= at) rows.push([]);
+          r.forEach((cell, j) => { while (rows[at].length < startCol - 1 + j) rows[at].push(''); rows[at][startCol - 1 + j] = String(cell); });
+        });
+      }
+      return reply(200, { totalUpdatedCells: body.data.length });
+    }
     const valuesMatch = path.match(/^\/values\/([^:]+)(?::(append|clear))?$/);
     if (valuesMatch) {
       const { tab, startRow, endRow } = parseRange(valuesMatch[1]);
