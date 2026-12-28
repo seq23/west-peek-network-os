@@ -112,6 +112,30 @@ export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, ro
   return { row_number: rowNumber, record: writtenRow(tab, record, payload.updatedData) };
 }
 
+/**
+ * Write just these cells, all in one request, so Sheets changes all of them or none. A row is still named
+ * by its number, so a caller whose rows can move reads again and checks (goals.ts setWallStatus).
+ * RAW: each value reads back exactly as it was sent.
+ */
+export async function updateCells(env: RuntimeEnv, tab: SheetTab, writes: Array<{ rowNumber: number; values: Record<string, unknown> }>) {
+  assertSheetsConfigured(env);
+  const token = await getServiceAccountToken(env);
+  await validateTabHeaders(env, token, tab);
+  const headers = TAB_HEADERS[tab] as readonly string[];
+  const data = writes.flatMap(({ rowNumber, values }) => Object.entries(values).map(([key, value]) => {
+    const at = headers.indexOf(key);
+    if (!Number.isInteger(rowNumber) || rowNumber < 2 || at < 0) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:${key}:${rowNumber}`);
+    const cell = `${columnName(at + 1)}${rowNumber}`;
+    return { range: `${tab}!${cell}:${cell}`, values: [[serializeCell(value)]] };
+  }));
+  const response = await sheetsFetch(env, token, 'values:batchUpdate', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ valueInputOption: 'RAW', data })
+  });
+  if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
+}
+
 /** The row as Google says it now stands, from the write's own answer. No answer, or another row's: the write is unproven. */
 function writtenRow(tab: SheetTab, record: Record<string, unknown>, written: { values?: string[][] } | undefined) {
   const readback = rowToObject([...TAB_HEADERS[tab]], written?.values?.[0] || []);
