@@ -46,7 +46,9 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     }
     const status = s(body?.wall_status);
     if (status !== 'shown' && status !== 'hidden') return json({ ok: false, error: 'Choose show or hide.' }, { status: 400 });
-    if (!await setWallStatus(env, s(body.goal_id), status)) return json({ ok: false, error: 'That goal is no longer there. Reload the list.' }, { status: 404 });
+    const done = await setWallStatus(env, s(body.goal_id), status);
+    if (done === 'gone') return json({ ok: false, error: 'That goal is no longer there. Reload the list.' }, { status: 404 });
+    if (done === 'unconfirmed') return json({ ok: false, error: 'That change could not be confirmed. Check this goal in the list and try again.', error_code: 'WALL_UNCONFIRMED' }, { status: 409 });
     return json({ ok: true, wall_status: status });
   } catch (error) {
     return storeUnavailable(error);

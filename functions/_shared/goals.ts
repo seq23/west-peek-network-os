@@ -10,7 +10,7 @@
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv, type Physical } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
-import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
+import { batchReadPhysicalRows, createMissingTabs, updateCells, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -226,11 +226,51 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
   return { ok: true as const, result: 'details_saved' };
 }
 
-export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden') {
+/**
+ * Put a goal on the wall or take it off. Sheets is written by row NUMBER, and a row removed above slides
+ * everyone up, so: read, write two cells on every copy of the goal, read again. 'changed' only when every
+ * copy now says so and this call's stamp is on nobody else's row. A row that took the write by mistake
+ * gets back the two cells it had, and the goal is found again by its id.
+ */
+export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden'): Promise<'changed' | 'gone' | 'unconfirmed'> {
   await prepareGoals(env);
-  // Every copy of the goal, so "Take off the wall" never leaves one public.
-  const copies = goalId ? (await rows(env, GOALS_TAB)).filter((r) => s(r.record.goal_id) === goalId) : [];
-  const updated_at = new Date().toISOString();
-  for (const row of copies) await update(env, GOALS_TAB, row, { ...row.record, wall_status: status, updated_at });
-  return copies.length > 0;
+  if (!goalId) return 'gone';
+  // Six digits past the milliseconds: no other write, ours or anyone's, carries the same time.
+  const tail = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+  const stamp = new Date().toISOString().replace('Z', `${tail}Z`);
+  const cells = (record: Row) => ({ wall_status: s(record.wall_status), updated_at: s(record.updated_at) });
+  // A row apart from those two cells, to know it again wherever it has slid to.
+  const identity = (record: Row) => JSON.stringify({ ...record, wall_status: '', updated_at: '' });
+  const blank = (record: Row) => !Object.values({ ...record, wall_status: '', updated_at: '' }).some(Boolean);
+  const before = new Map<string, ReturnType<typeof cells>>();
+  let wrote = false;
+  try {
+    // Three writes at most, and a read after the last one.
+    for (let turn = 0; turn < 4; turn += 1) {
+      const sheet = await rows(env, GOALS_TAB);
+      for (const { record } of sheet) if (!before.has(identity(record))) before.set(identity(record), cells(record));
+      const strays = sheet.filter((r) => s(r.record.updated_at) === stamp && s(r.record.goal_id) !== goalId);
+      const copies = sheet.filter((r) => s(r.record.goal_id) === goalId);
+      if (!strays.length) {
+        if (!copies.length) return 'gone';
+        if (wrote && copies.every((r) => s(r.record.wall_status) === status)) return 'changed';
+      }
+      if (turn === 3) break;
+      const back = strays.flatMap(({ rowNumber, record }) => {
+        const values = blank(record) ? { wall_status: '', updated_at: '' } : before.get(identity(record));
+        return values && values.updated_at !== stamp ? [{ rowNumber, values }] : [];
+      });
+      // A stray that cannot be put back, and no copy left to write.
+      if (!back.length && !copies.length) break;
+      wrote = true;
+      await updateCells(env, GOALS_TAB, [...back, ...copies.map(({ rowNumber }) => ({ rowNumber, values: { wall_status: status, updated_at: stamp } }))]);
+    }
+  } catch (error) {
+    // Before the first write, nothing has changed and the caller says so.
+    if (!wrote) throw error;
+    console.error('wall status', JSON.stringify({ goalId, detail: String(error).slice(0, 300) }));
+    return 'unconfirmed';
+  }
+  console.error('wall status', JSON.stringify({ goalId, detail: 'not confirmed after three writes' }));
+  return 'unconfirmed';
 }
