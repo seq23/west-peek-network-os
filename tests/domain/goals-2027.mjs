@@ -583,4 +583,40 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq(sheetCalls(from, 'GET').length, 1, 'and it costs no extra read');
 }
 
+// Two saves of one submission at the same moment leave two rows with one goal_id (review, 28 Dec 2026).
+{
+  world = freshWorld();
+  const same = { submission_id: 'twin_1', email: 'tia@example.com', name: 'Tia Twin', goal: 'Open a studio' };
+  eq((await Promise.all([submit(same), submit(same)])).map((r) => r.status), [200, 200], 'both saves are answered');
+  const twins = () => rowsOf('goals_2027').filter((r) => r.submission_id === 'twin_1');
+  eq([twins().length, new Set(twins().map((r) => r.goal_id)).size], [2, 1], 'two rows, one goal id');
+  await submit({ submission_id: 'solo_1', email: 'sol@example.com', goal: 'Learn to swim', offer_help: true });
+  const id = twins()[0].goal_id;
+  const shownAs = async () => (await op('GET', '/api/goals-2027')).data.goals.filter((g) => g.goal === 'Open a studio').map((g) => g.wall_status);
+  const cards = async () => (await wall()).data.goals.filter((g) => g.goal === 'Open a studio').length;
+
+  eq((await op('POST', '/api/goals-2027', { goal_id: id, wall_status: 'hidden' })).status, 200, 'take it off the wall');
+  eq(await cards(), 0, 'and it is gone from the public wall');
+  eq((await wall()).data.count, 1, 'and from the count');
+  eq(twins().map((r) => r.wall_status), ['hidden', 'hidden'], 'every copy is hidden');
+
+  await op('POST', '/api/goals-2027', { goal_id: id, wall_status: 'shown' });
+  eq([await cards(), (await wall()).data.count], [1, 2], 'put back: one card, counted once');
+  eq(await shownAs(), ['shown'], 'partners see it once');
+
+  // One copy hidden and the other not (hidden by hand, or half saved): it stays hidden.
+  const [header, ...sheet] = world.google.state.tabs.goals_2027;
+  sheet.filter((row) => row[header.indexOf('submission_id')] === 'twin_1')[1][header.indexOf('wall_status')] = 'hidden';
+  eq([await cards(), (await wall()).data.count], [0, 1], 'one hidden copy hides the goal');
+  eq(await shownAs(), ['hidden'], 'and partners are told it is hidden');
+  const offered = await call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'twin_offer', goal_id: id, ref: 'solo_1', email: 'sol@example.com' });
+  eq(offered.status, 404, 'and nobody can offer help on it');
+
+  // A blank row is not a goal.
+  world.google.state.tabs.goals_2027.push(header.map(() => ''));
+  eq((await op('GET', '/api/goals-2027')).data.goals.map((g) => g.goal).sort(), ['Learn to swim', 'Open a studio'], 'partners see no blank card');
+  eq((await op('POST', '/api/goals-2027', { goal_id: '', wall_status: 'hidden' })).status, 404, 'no goal id names no row');
+  ok(world.google.state.tabs.goals_2027.at(-1).every((cell) => !cell), 'and the blank row is left as it was');
+}
+
 console.log(`goals-2027: ${checks} checks passed`);
