@@ -201,7 +201,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   if (!read.ok) return { ok: false as const, status: 400, error_code: read.error_code };
   // The actions tab rides in the same read, but never costs a member their save: unread, `actions` is unknown.
   const list: SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'contacts'];
-  let tabs: Record<SheetTab, Physical[]>;
+  let tabs: Awaited<ReturnType<typeof batchReadPhysicalRows>>;
   let actions: Physical[] | null = null;
   try {
     tabs = await batchReadPhysicalRows(env, [...list, ACTIONS_TAB]);
