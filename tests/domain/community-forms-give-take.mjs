@@ -689,6 +689,23 @@ let ask;
   eq([emails('form_responses'), rowsOf('intake_queue').length], [['ada@example.com', 'bea@example.com', 'fay@example.com'], intakeBefore], "no other blank-id row goes with it");
   eq((await remove('')).status, 400, 'an empty address is refused');
 
+  // Ids handed to the delete itself: a blank one names no row, so no hand-typed row without an id goes.
+  await scene();
+  await remove('nobody@example.com'); // creates the tabs the sheet lacks
+  tab('form_responses').push(sheetRow('form_responses', { email: 'eve@example.com', name: 'Eve' }));
+  tab('intake_queue').push(sheetRow('intake_queue', { source: 'typed_by_hand' }));
+  before = snapshot();
+  await fns.store.deleteRecords(world.env, { responseIds: [''], intakeIds: [' '], gtIds: [''] });
+  eq(snapshot(), before, 'a blank chosen id deletes no row');
+
+  // The delete marker is read BEFORE the rows: another delete landing right after our rows read refuses ours.
+  await scene();
+  await remove('nobody@example.com');
+  state().hooks.push({ on: (method, path) => path === '/values:batchGet', after: async () => { other = await remove('ada@example.com'); afterOther = snapshot(); } });
+  res = await remove('bea@example.com');
+  eq([other.status, res.status, res.data.error_code], [200, 409, 'SHEETS_ROWS_MOVED'], 'rows that moved after the read are never deleted by position');
+  eq(snapshot(), afterOther, 'and the refused delete changed nothing');
+
   // A header moved by hand: refused, nothing deleted.
   await scene();
   const head = tab('form_responses')[0];
