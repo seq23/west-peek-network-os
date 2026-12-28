@@ -49,12 +49,14 @@ export function Goals2027Page() {
     }
   };
   const toggle = (entry: GoalEntry) => {
-    const next = entry.wall_status === 'shown' ? 'hidden' : 'shown';
+    const next = entry.typed || entry.wall_status === 'shown' ? 'hidden' : 'shown';
     void run(entry.goal_id, async () => {
       await setGoalWall(entry.goal_id, next);
+      if (entry.typed) return 'Hidden from this list. The row is still in the sheet.';
       return next === 'shown' ? `${entry.name}'s goal is on the wall.` : `${entry.name}'s goal is off the wall.`;
     });
   };
+  const action = (entry: GoalEntry) => entry.typed ? 'Hide from this list' : entry.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall';
   const mark = (o: GoalOffer) => void run(o.offer_id, async () => (await setOfferMatched(o.offer_id, !o.matched)).message);
 
   const people = goals || [];
@@ -79,8 +81,8 @@ export function Goals2027Page() {
       return <article className="card record-card" key={g.goal_id}>
         <div className="record-header">
           <div>
-            <h2>{g.name}{g.test ? ' (TEST)' : ''}{g.matched ? ' · Matched' : ''}{flagged ? ` · 🚩 ${flagged} offer${flagged === 1 ? '' : 's'} of help` : ''}</h2>
-            <p className="muted">{[g.email, g.city, g.describe, friendlyWhen(g.created_at)].filter(Boolean).join(' · ')}</p>
+            <h2>{g.name || 'No name'}{g.test ? ' (TEST)' : ''}{g.matched ? ' · Matched' : ''}{flagged ? ` · 🚩 ${flagged} offer${flagged === 1 ? '' : 's'} of help` : ''}</h2>
+            <p className="muted">{[g.email, g.city, g.describe, friendlyWhen(g.created_at, '')].filter(Boolean).join(' · ')}</p>
           </div>
         </div>
         <p>{g.goal}</p>
@@ -88,8 +90,10 @@ export function Goals2027Page() {
         {g.wants?.length > 0 && <p><strong>Would help most:</strong> {g.wants.join(', ')}</p>}
         {([['Would move it forward', g.next_step], ['Biggest pain point', g.pain_point], ['Industry', g.industry]] as const).map(([label, value]) => value ? <p key={label} style={{ overflowWrap: 'anywhere' }}><strong>{label}:</strong> {value}</p> : null)}
         {(g.work || g.linkedin || g.instagram || g.website) && <p className="muted" style={{ overflowWrap: 'anywhere' }}>{[g.work && `Work or school: ${g.work}`, g.linkedin && `LinkedIn: ${g.linkedin}`, g.instagram && `Instagram: ${g.instagram}`, g.website && `Website: ${g.website}`].filter(Boolean).join(' · ')}</p>}
-        <p className="muted">{g.intro_opt_in === 'yes' ? 'Open to introductions.' : 'Did not ask for introductions.'} {g.offer_help === 'yes' ? 'Offered to help someone else. ' : ''}{g.wall_status === 'shown' ? `On the public wall as "${g.label}".` : g.wall_status === 'held' ? 'Not on the public wall yet: not screened.' : 'Taken off the public wall.'}</p>
-        <div className="action-footer"><button className="btn" type="button" disabled={busy === g.goal_id} onClick={() => toggle(g)} aria-label={`${g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}: ${g.name}`}>{g.wall_status === 'shown' ? 'Take off the wall' : 'Show on the wall'}</button></div>
+        {g.typed
+          ? <p className="muted">Typed into the sheet with no goal_id, so it is not on the public wall and not counted.</p>
+          : <p className="muted">{g.intro_opt_in === 'yes' ? 'Open to introductions.' : 'Did not ask for introductions.'} {g.offer_help === 'yes' ? 'Offered to help someone else. ' : ''}{g.wall_status === 'shown' ? `On the public wall as "${g.label}".` : g.wall_status === 'held' ? 'Not on the public wall yet: not screened.' : 'Taken off the public wall.'}</p>}
+        <div className="action-footer"><button className="btn" type="button" disabled={busy === g.goal_id} onClick={() => toggle(g)} aria-label={`${action(g)}: ${g.name || 'No name'}`}>{action(g)}</button></div>
       </article>;
     })}</div>}
   </div>;

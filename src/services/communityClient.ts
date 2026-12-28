@@ -26,7 +26,7 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
 const post = <T,>(url: string, body: unknown) => call<T>(url, { method: 'POST', body: JSON.stringify(body) });
 
 export type FormTemplate = { title: string; slug: string; intro: string; kind: 'standard' | 'update'; questions: Array<Partial<Question> & { id: string; type: QuestionType; label: string }> };
-export type GoalEntry = { goal_id: string; created_at: string; name: string; email: string; city: string; describe: string; goal: string; need: string; label: string; intro_opt_in: string; offer_help: string; work: string; linkedin: string; instagram: string; website: string; next_step: string; pain_point: string; industry: string; wall_status: 'shown' | 'held' | 'hidden'; test: string; contact_id: string; wants: string[]; matched: boolean };
+export type GoalEntry = { goal_id: string; created_at: string; name: string; email: string; city: string; describe: string; goal: string; need: string; label: string; intro_opt_in: string; offer_help: string; work: string; linkedin: string; instagram: string; website: string; next_step: string; pain_point: string; industry: string; wall_status: 'shown' | 'held' | 'hidden'; test: string; contact_id: string; wants: string[]; matched: boolean; typed?: boolean };
 export type GoalOffer = { offer_id: string; goal_id: string; created_at: string; helper_name: string; helper_email: string; ways: string[]; matched: boolean; test: boolean; owner_name: string; owner_email: string; goal: string; need: string };
 export const listGoals = () => call<{ goals: GoalEntry[]; offers: GoalOffer[] }>('/api/goals-2027');
 export const setOfferMatched = (offer_id: string, matched: boolean) => post<{ message: string }>('/api/goals-2027', { offer_id, matched });
@@ -41,4 +41,4 @@ export const listGiveTake = () => call<{ asks: Ask[]; reviewers: string[]; me: s
 export const reviewAsk = (body: Record<string, unknown>) => post<{ status: string }>('/api/give-take/review', body);
 export const giveTakeExportUrl = (kind: 'ask' | 'offer' | 'all') => `/api/give-take/export?kind=${kind}`;
 export const communityAccess = () => call<{ sign_ins: string[]; sheet_shared_with: Array<{ type: string; role: string; who: string }> | null; sheet_sharing_error?: string }>('/api/community/admin');
-export const communityAdmin = (body: Record<string, unknown>) => post<{ result?: Retention; deleted?: { form_responses: number; give_take: number; intake_queue: number } }>('/api/community/admin', body);
+export const communityAdmin = (body: Record<string, unknown>) => post<{ result?: Retention; deleted?: { form_responses: number; give_take: number; intake_queue: number }; kept?: string[] }>('/api/community/admin', body);

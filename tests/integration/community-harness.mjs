@@ -169,7 +169,7 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
     }
     const valuesMatch = path.match(/^\/values\/([^:]+)(?::(append|clear))?$/);
     if (valuesMatch) {
-      const { tab, startRow, endRow } = parseRange(valuesMatch[1]);
+      const { tab, startRow, endRow, startCol } = parseRange(valuesMatch[1]);
       const rows = state.tabs[tab];
       if (!rows) return reply(400, { error: { message: `Unable to parse range: ${tab}` } });
       if (valuesMatch[2] === 'append') {
@@ -179,7 +179,11 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
         return reply(200, { updates: { updatedRange: `${tab}!A${n}:ZZ${n}`, ...written } });
       }
       if (method === 'PUT') {
-        body.values.forEach((r, i) => { const at = startRow - 1 + i; while (rows.length <= at) rows.push([]); rows[at] = r.map(String); });
+        body.values.forEach((r, i) => {
+          const at = startRow - 1 + i;
+          while (rows.length <= at) rows.push([]);
+          r.forEach((cell, j) => { while (rows[at].length < startCol - 1 + j) rows[at].push(''); rows[at][startCol - 1 + j] = String(cell); });
+        });
         return reply(200, url.searchParams.get('includeValuesInResponse') === 'true' ? { updatedData: { values: [[...rows[startRow - 1]]] } } : {});
       }
       const slice = rows.slice(startRow - 1, endRow === Infinity ? undefined : endRow);

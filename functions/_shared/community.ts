@@ -425,8 +425,8 @@ export function isCountedMember(row: Row) {
  * `intake_queue` are append-only ledgers: archiving a contact appends a newer `archived` row while
  * the older `active` row stays in the sheet.
  */
-export function latestById(rows: Row[], idKey: string): Row[] {
-  const byId = new Map<string, { stamp: number; row: Row }>();
+export function latestById<T extends Row>(rows: T[], idKey: string): T[] {
+  const byId = new Map<string, { stamp: number; row: T }>();
   for (const row of rows) {
     const id = s(row[idKey]);
     if (!id) continue;

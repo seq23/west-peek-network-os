@@ -7,8 +7,8 @@
  * the 2027 Goals screen, and the partner writes every introduction by hand.
  */
 import { s, truthy } from './community';
-import { append, rows, update, type CommunityEnv } from './communityStore';
-import { ACTIONS_TAB, GOALS_FORM, GOALS_TAB, NEEDS_TAB, onePerGoal, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB } from './goals';
+import { append, type CommunityEnv } from './communityStore';
+import { ACTIONS_TAB, GOALS_FORM, GOALS_TAB, NEEDS_TAB, onePerGoal, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB, byGoal, lineAfter } from './goals';
 import { batchReadPhysicalRows } from './sheets';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -62,9 +62,9 @@ export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: s
   if (offers.some((o) => s(o.submission_id) === submissionId || (s(o.goal_id) === goalId && s(o.helper_email).toLowerCase() === email))) {
     return { ok: true as const, result: 'duplicate_ignored' };
   }
-  const answers = tabs[WANTS_TAB].find((r) => s(r.record.goal_id) === s(helper.goal_id))?.record;
+  const answers = byGoal(tabs[WANTS_TAB].map((r) => r.record)).get(s(helper.goal_id));
   // What they said they need, so goal, need and helper sit on one row.
-  const need = s(tabs[NEEDS_TAB].find((r) => s(r.record.goal_id) === goalId)?.record.need);
+  const need = s(byGoal(tabs[NEEDS_TAB].map((r) => r.record)).get(goalId)?.need);
   const now = new Date().toISOString();
   await append(env, OFFERS_TAB, {
     offer_id: `offer_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`, created_at: now, updated_at: now, submission_id: submissionId,
@@ -88,12 +88,20 @@ export function offerForPartner(offer: Row, goal: Row | undefined, answers: Row 
   };
 }
 
-/** The partner's own mark, after they made the introduction by hand; and the undo for a mis-tap. */
+/** The partner's own mark, after they made the introduction by hand, and the undo for a mis-tap: one line added
+ *  to the actions tab, so no offer row is written over. */
 export async function setMatched(env: CommunityEnv, user: string, offerId: string, matched: boolean) {
   await prepareGoals(env);
-  const row = offerId ? (await rows(env, OFFERS_TAB)).find((r) => s(r.record.offer_id) === offerId) : undefined;
-  if (!row) return false;
-  const now = new Date().toISOString();
-  await update(env, OFFERS_TAB, row, { ...row.record, matched: matched ? 'yes' : '', matched_at: matched ? now : '', matched_by: matched ? user : '', updated_at: now });
-  return true;
+  const tabs = await batchReadPhysicalRows(env, [OFFERS_TAB, ACTIONS_TAB]);
+  const row = offerId ? tabs[OFFERS_TAB].find((r) => s(r.record.offer_id) === offerId) : undefined;
+  if (!row) return 'gone';
+  const at = lineAfter(tabs[ACTIONS_TAB].map((r) => r.record).filter((line) => s(line.offer_id) === offerId));
+  try {
+    await append(env, ACTIONS_TAB, { action_id: `act_${crypto.randomUUID()}`, goal_id: s(row.record.goal_id), offer_id: offerId, action: matched ? 'matched' : 'unmatched', at, by: user });
+  } catch (error) {
+    // The line may have been saved and only the answer lost.
+    console.error('matched mark', JSON.stringify({ offerId, detail: String(error).slice(0, 300) }));
+    return 'unconfirmed';
+  }
+  return 'changed';
 }

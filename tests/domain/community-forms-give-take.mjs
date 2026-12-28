@@ -358,6 +358,28 @@ let ask;
   eq(JSON.stringify(tab('contacts')), contactsBefore, 'and contacts were not touched');
 }
 
+// ---------------------------------------------------------------- 6c. rows typed by hand have no id: each goes, or stays, by what it says itself
+{
+  world = freshWorld();
+  await op('POST', '/api/forms', { title: 'Old Form', questions: [{ type: 'short', label: 'Q' }] });
+  const form = (await op('GET', '/api/forms')).data.forms[0];
+  await op('POST', '/api/forms/status', { form_id: form.form_id, action: 'publish' });
+  await call('POST', '/api/intake/form-response', { submission_id: 'h1', form_slug: 'old-form', name: 'Olga', email: 'olga@example.com', answers: [{ id: 'q', value: 'x' }], newsletter: 'no' });
+  await call('GET', '/api/give-take/board');
+  await op('GET', '/api/give-take');
+  const type = (name, row) => { const [headers] = world.google.state.tabs[name]; world.google.state.tabs[name].push(headers.map((h) => row[h] ?? '')); };
+  const longAgo = new Date(Date.now() - 14 * 31 * 86400_000).toISOString();
+  type('form_responses', { name: 'Typed and asked to be deleted', form_id: form.form_id, delete_requested_at: longAgo });
+  type('form_responses', { name: 'Typed and still wanted', form_id: form.form_id });
+  type('give_take', { name: 'Typed ask, long over', kind: 'ask', ended_at: longAgo });
+  type('give_take', { name: 'Typed offer, still open', kind: 'offer' });
+  type('give_take', { name: 'Typed ask, still open', kind: 'ask' });
+
+  await fns.store.runRetention(world.env, { force: true });
+  eq(rowsOf('form_responses').map((r) => r.name), ['Olga', 'Typed and still wanted'], 'a due typed answer goes; the typed answer that is not due stays');
+  eq(rowsOf('give_take').map((r) => r.name), ['Typed offer, still open', 'Typed ask, still open'], 'a due typed ask goes; it takes no other blank row with it, offer or ask');
+}
+
 // ---------------------------------------------------------------- 6b. Scooter's 1 Dec asks: the member count, clearing named test entries, the retention proof
 {
   world = freshWorld();

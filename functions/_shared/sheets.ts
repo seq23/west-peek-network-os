@@ -112,6 +112,22 @@ export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, ro
   return { row_number: rowNumber, record: writtenRow(tab, record, payload.updatedData) };
 }
 
+/** One cell, on a row number this request has just read. No other cell is written. */
+export async function updateCell(env: RuntimeEnv, tab: SheetTab, rowNumber: number, header: string, value: string) {
+  assertSheetsConfigured(env);
+  const column = TAB_HEADERS[tab].indexOf(header as never) + 1;
+  if (!Number.isInteger(rowNumber) || rowNumber < 2 || !column) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:invalid_cell`);
+  const token = await getServiceAccountToken(env);
+  await validateTabHeaders(env, token, tab);
+  const at = `${columnName(column)}${rowNumber}`;
+  const response = await sheetsFetch(env, token, `values/${encodeURIComponent(`${tab}!${at}:${at}`)}?valueInputOption=USER_ENTERED`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ values: [[serializeCell(value)]] })
+  });
+  if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
+}
+
 /** The row as Google says it now stands, from the write's own answer. No answer, or another row's: the write is unproven. */
 function writtenRow(tab: SheetTab, record: Record<string, unknown>, written: { values?: string[][] } | undefined) {
   const readback = rowToObject([...TAB_HEADERS[tab]], written?.values?.[0] || []);
