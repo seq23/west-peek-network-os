@@ -10,7 +10,7 @@
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv, type Physical } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
-import { batchReadPhysicalRows, createMissingTabs, updateCells, type SheetTab } from './sheets';
+import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -25,6 +25,10 @@ export const NEEDS_TAB = 'goals_2027_needs';
 // to everyone). A row here is the only way a need shows for a goal not open to introductions: the older form
 // told a guest it showed only if they ticked that box. A tab of its own, for the same header-row reason.
 export const NEED_TOLD_TAB = 'goals_2027_need_told';
+// Hide and put-back are lines added here, never a write on a goal row: Sheets writes by row NUMBER, and a row
+// removed above slides everyone up. Not in GOALS_TABS: no page load creates it, so a tab that is missing
+// (not yet added, renamed, deleted) is an error, never "nothing was hidden".
+export const ACTIONS_TAB = 'goals_2027_actions';
 export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'goals_2027_help_offers'];
 export const GOALS_FORM = GOAL_WALL_TAG;
 export const GOAL_MAX = 180;
@@ -64,25 +68,49 @@ export function wallLabel(record: Row) {
 
 export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(record.goal), label: wallLabel(record) });
 
-/** One row per goal. Two saves of one submission at the same moment leave two rows with one goal_id, and
- *  a hidden copy speaks for both. A row with no goal_id is not a goal (blanked or half typed). */
-export function onePerGoal(records: Row[]) {
+const lineTime = (line: Row) => Date.parse(s(line.at));
+
+/** What the actions tab says about each goal. The newest line wins, whatever order the tab is in. Only the word
+ *  "shown" shows a goal; on a tie, or a "hidden" line whose time cannot be read, hidden wins. */
+function wallActions(actions: Row[]) {
+  const latest = new Map<string, { status: WallStatus; at: number }>();
+  for (const line of actions) {
+    const id = s(line.goal_id);
+    if (!id || s(line.offer_id)) continue;
+    const status: WallStatus = s(line.action) === 'shown' ? 'shown' : 'hidden';
+    const time = lineTime(line);
+    const at = Number.isNaN(time) ? (status === 'hidden' ? Infinity : -Infinity) : time;
+    const seen = latest.get(id);
+    if (!seen || at > seen.at || (at === seen.at && status === 'hidden')) latest.set(id, { status, at });
+  }
+  return latest;
+}
+
+/** One row per goal, with where it stands now: every reader of wall_status comes through here. A goal with no
+ *  line keeps its own cell, so a goal hidden before the actions tab stays hidden. Two saves of one submission
+ *  at the same moment leave two rows with one goal_id, and a hidden copy speaks for both. A row with no
+ *  goal_id is not a goal (blanked or half typed). */
+export function onePerGoal(records: Row[], actions: Row[]) {
   const byId = new Map<string, Row>();
   for (const record of records) {
     const id = s(record.goal_id);
     if (id && (!byId.has(id) || s(record.wall_status) === 'hidden')) byId.set(id, record);
   }
-  return [...byId.values()];
+  const latest = wallActions(actions);
+  return [...byId].map(([id, record]) => {
+    const now = latest.get(id);
+    return now ? { ...record, wall_status: now.status } : record;
+  });
 }
 
 /** The public wall: newest first, the newest `perRole` of EACH role, open to introductions or not, so
  *  neither the role filter nor the helper's list loses a card to busier ones. A partner's "hidden" leaves
  *  the count too; "held" is counted only. `offers` adds one Matched mark per card, never a person. */
-export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], needs: Row[] = [], told: Row[] = [], perRole = 40) {
+export function wallView(records: Row[], actions: Row[], includeTest: boolean, offers: Row[] = [], needs: Row[] = [], told: Row[] = [], perRole = 40) {
   const needOf = new Map(needs.map((n) => [s(n.goal_id), s(n.need)]));
   const wasTold = new Set(told.filter((t) => truthy(t.told)).map((t) => s(t.goal_id)));
   const matched = new Set(offers.filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
-  const counted = onePerGoal(records).filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
+  const counted = onePerGoal(records, actions).filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
   const taken = new Map<string, number>();
   const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse()
     .filter((r) => {
@@ -121,6 +149,9 @@ export function readGoal(payload: Row) {
   return { ok: true as const, goal };
 }
 
+/** Sheets refused the read itself (a tab missing, or a header changed), as opposed to being busy or down. */
+const unreadable = (error: unknown) => /^SHEETS_SCHEMA_MISMATCH|^Google Sheets batch read failed: 400/.test(error instanceof Error ? error.message : '');
+
 /** Every tab one step looks at, in ONE read (Google allows 60 reads a minute). The goal tabs are made
  *  only when that read finds one missing or blank, so an ordinary save spends nothing on checking. */
 /** `spare` names side tabs that must never cost a member their own row: one whose header was changed
@@ -129,7 +160,7 @@ export async function readGoalTabs(env: CommunityEnv, tabs: readonly SheetTab[],
   try {
     return await batchReadPhysicalRows(env, tabs);
   } catch (error) {
-    if (!/^SHEETS_SCHEMA_MISMATCH|^Google Sheets batch read failed: 400/.test(error instanceof Error ? error.message : '')) throw error;
+    if (!unreadable(error)) throw error;
     await createMissingTabs(env, GOALS_TABS, { recheck: true });
     return batchReadPhysicalRows(env, tabs, spare);
   }
@@ -168,13 +199,26 @@ async function goalIdOf(submissionId: string) {
 export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: string) {
   const read = readGoal(payload);
   if (!read.ok) return { ok: false as const, status: 400, error_code: read.error_code };
-  const tabs = await readGoalTabs(env, [GOALS_TAB, GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'contacts'], [GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB]);
+  // The actions tab rides in the same read, but never costs a member their save: unread, `actions` is unknown.
+  const list: SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'contacts'];
+  let tabs: Awaited<ReturnType<typeof batchReadPhysicalRows>>;
+  let actions: Physical[] | null = null;
+  try {
+    tabs = await batchReadPhysicalRows(env, [...list, ACTIONS_TAB]);
+    actions = tabs[ACTIONS_TAB];
+  } catch (error) {
+    if (!unreadable(error)) throw error;
+    console.error('goal save read without wall actions', String(error).slice(0, 300));
+    tabs = await readGoalTabs(env, list, [GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB]);
+  }
   const seen = tabs[GOALS_TAB].find((r) => s(r.record.submission_id) === submissionId);
   if (seen) {
     // A retry after the second write failed still records the second opt-in.
     if (read.goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(seen.record.goal_id), { offer_help: 'yes' }, tabs[GOAL_EXTRAS_TAB]);
     await saveNeed(env, s(seen.record.goal_id), read.goal, tabs[NEEDS_TAB], tabs[NEED_TOLD_TAB]);
-    return { ok: true as const, result: 'duplicate_ignored', card: wallCard(seen.record), wall_status: s(seen.record.wall_status) };
+    // Where it stands now. Actions unread: "held" (seen only by its author), never "shown".
+    const now = actions && onePerGoal(tabs[GOALS_TAB].map((r) => r.record), actions.map((r) => r.record)).find((r) => s(r.goal_id) === s(seen.record.goal_id));
+    return { ok: true as const, result: 'duplicate_ignored', card: wallCard(seen.record), wall_status: now ? s(now.wall_status) : 'held' };
   }
 
   const { goal } = read;
@@ -227,50 +271,22 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
 }
 
 /**
- * Put a goal on the wall or take it off. Sheets is written by row NUMBER, and a row removed above slides
- * everyone up, so: read, write two cells on every copy of the goal, read again. 'changed' only when every
- * copy now says so and this call's stamp is on nobody else's row. A row that took the write by mistake
- * gets back the two cells it had, and the goal is found again by its id.
+ * Put a goal on the wall or take it off: one line added to the actions tab, and no goal row written.
+ * 'changed' only when a fresh read of the lines says so. A failure before the line is added throws
+ * (nothing changed); after that it is 'unconfirmed'.
  */
-export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden'): Promise<'changed' | 'gone' | 'unconfirmed'> {
+export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden', by: string): Promise<'changed' | 'gone' | 'unconfirmed'> {
   await prepareGoals(env);
-  if (!goalId) return 'gone';
-  // Six digits past the milliseconds: no other write, ours or anyone's, carries the same time.
-  const tail = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
-  const stamp = new Date().toISOString().replace('Z', `${tail}Z`);
-  const cells = (record: Row) => ({ wall_status: s(record.wall_status), updated_at: s(record.updated_at) });
-  // A row apart from those two cells, to know it again wherever it has slid to.
-  const identity = (record: Row) => JSON.stringify({ ...record, wall_status: '', updated_at: '' });
-  const blank = (record: Row) => !Object.values({ ...record, wall_status: '', updated_at: '' }).some(Boolean);
-  const before = new Map<string, ReturnType<typeof cells>>();
-  let wrote = false;
+  if (!goalId || !(await rows(env, GOALS_TAB)).some((r) => s(r.record.goal_id) === goalId)) return 'gone';
+  const lines = async () => (await rows(env, ACTIONS_TAB)).map((r) => r.record);
+  // Later than every line this press could see, so two isolates a few milliseconds apart never tie.
+  const seen = (await lines()).filter((l) => s(l.goal_id) === goalId).map(lineTime).filter(Number.isFinite);
+  const at = new Date(Math.max(Date.now(), ...seen.map((time) => time + 1))).toISOString();
   try {
-    // Three writes at most, and a read after the last one.
-    for (let turn = 0; turn < 4; turn += 1) {
-      const sheet = await rows(env, GOALS_TAB);
-      for (const { record } of sheet) if (!before.has(identity(record))) before.set(identity(record), cells(record));
-      const strays = sheet.filter((r) => s(r.record.updated_at) === stamp && s(r.record.goal_id) !== goalId);
-      const copies = sheet.filter((r) => s(r.record.goal_id) === goalId);
-      if (!strays.length) {
-        if (!copies.length) return 'gone';
-        if (wrote && copies.every((r) => s(r.record.wall_status) === status)) return 'changed';
-      }
-      if (turn === 3) break;
-      const back = strays.flatMap(({ rowNumber, record }) => {
-        const values = blank(record) ? { wall_status: '', updated_at: '' } : before.get(identity(record));
-        return values && values.updated_at !== stamp ? [{ rowNumber, values }] : [];
-      });
-      // A stray that cannot be put back, and no copy left to write.
-      if (!back.length && !copies.length) break;
-      wrote = true;
-      await updateCells(env, GOALS_TAB, [...back, ...copies.map(({ rowNumber }) => ({ rowNumber, values: { wall_status: status, updated_at: stamp } }))]);
-    }
+    await append(env, ACTIONS_TAB, { action_id: `act_${crypto.randomUUID()}`, goal_id: goalId, action: status, at, by });
+    if (wallActions(await lines()).get(goalId)?.status === status) return 'changed';
   } catch (error) {
-    // Before the first write, nothing has changed and the caller says so.
-    if (!wrote) throw error;
     console.error('wall status', JSON.stringify({ goalId, detail: String(error).slice(0, 300) }));
-    return 'unconfirmed';
   }
-  console.error('wall status', JSON.stringify({ goalId, detail: 'not confirmed after three writes' }));
   return 'unconfirmed';
 }

@@ -13,7 +13,7 @@
 import { s } from '../../_shared/community';
 import { doorGate, json, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 import { OFFERS_TAB, saveOffer, saveWants } from '../../_shared/goalOffers';
-import { GOALS_TAB, NEED_TOLD_TAB, NEEDS_TAB, readGoalTabs, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
+import { ACTIONS_TAB, GOALS_TAB, NEED_TOLD_TAB, NEEDS_TAB, readGoalTabs, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
@@ -49,9 +49,10 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   const refused = doorGate(request, env);
   if (refused) return refused;
   try {
-    const tabs = await readGoalTabs(env, [GOALS_TAB, OFFERS_TAB, NEEDS_TAB, NEED_TOLD_TAB]);
-    const [records, offers, needs, told] = [GOALS_TAB, OFFERS_TAB, NEEDS_TAB, NEED_TOLD_TAB].map((tab) => tabs[tab as keyof typeof tabs].map((r) => r.record));
-    return json({ ok: true, ...wallView(records, new URL(request.url).searchParams.get('include_test') === '1', offers, needs, told) });
+    // A wall that cannot read its hides answers "could not be read", never an unfiltered list.
+    const tabs = await readGoalTabs(env, [GOALS_TAB, OFFERS_TAB, NEEDS_TAB, NEED_TOLD_TAB, ACTIONS_TAB]);
+    const [records, offers, needs, told, actions] = [GOALS_TAB, OFFERS_TAB, NEEDS_TAB, NEED_TOLD_TAB, ACTIONS_TAB].map((tab) => tabs[tab as keyof typeof tabs].map((r) => r.record));
+    return json({ ok: true, ...wallView(records, actions, new URL(request.url).searchParams.get('include_test') === '1', offers, needs, told) });
   } catch (error) {
     return storeUnavailable(error);
   }

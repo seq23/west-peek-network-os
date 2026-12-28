@@ -57,7 +57,7 @@ sheet app".
 - One screen, **2027 Goals** (`src/ui/Goals2027.tsx`), and two doors: `functions/api/intake/goals-2027.ts` (joinwestpeek.com,
   shared secret) and `functions/api/goals-2027.ts` (signed-in partners). Tabs `goals_2027`, `goals_2027_extras`,
   `goals_2027_wants`, `goals_2027_needs`, `goals_2027_need_told`, `goals_2027_help_offers`, made on first use; an existing tab is never
-  altered. (`goals_2027_offers` may exist from preview testing; it holds TEST rows only and nothing reads it.)
+  altered (`goals_2027_actions`, below, is added by hand). (`goals_2027_offers` may exist from preview testing; it holds TEST rows only and nothing reads it.)
 - **What they need help with** is on the wall for every goal whose sender was told it would be (Scooter, 27 Dec
   2026): the form sends `need_public`, saved as a row in `goals_2027_need_told`. A goal with no such row shows its
   need only if it ticked introductions (what the older form promised).
@@ -68,9 +68,19 @@ sheet app".
   without its need. A save that fails and is never retried can leave a need row with no goal row; it holds no name
   or email, and it is never shown.
 - A row with no `goal_id` is not counted or shown.
-- **Hide and put back check the row:** the goal is found by `goal_id` right before the write and read again after it. If
-  rows moved in between, the other goal's two cells are put back and the write is made again; if it still cannot be
-  confirmed the screen shows an error, never a success. Check the list before trying again.
+- **Hide and put back add a line, they never rewrite the goal (28 Dec 2026):** each press appends one row to
+  `goals_2027_actions` (`goal_id`, `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins,
+  so rows moving or a sorted tab change nothing. A tie, an action other than `shown`, or a hidden line with no
+  readable time reads as hidden. A goal with no line keeps what its own `wall_status` cell says (hides made before
+  the tab existed still count). Once a goal has a line, typing in its `wall_status` cell changes nothing: press the
+  button, or add a line.
+- **`goals_2027_actions` is added by hand, once:** row 1 is `action_id, goal_id, offer_id, action, at, by,
+  proof_run_id, proof_test_id, proof_fixture, proof_status, proof_created_at, proof_expires_at, proof_cleaned_at,
+  proof_cleanup_run_id`. No page load creates it (an admin sheet maintenance run would). While it is missing or its
+  header is wrong, the public wall and the partner list say they cannot be read, hide, put back and offers are
+  refused, and new goals are still saved. **Never delete or clear rows in it:** a deleted line undoes that hide.
+- **Before rolling the app back** to a version from before this tab: it does not read the lines, so every hide made
+  since would show again. Type `hidden` in the `wall_status` cell of each goal whose newest line is `hidden`.
 - **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.
