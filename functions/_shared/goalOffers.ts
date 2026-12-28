@@ -8,7 +8,7 @@
  */
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv } from './communityStore';
-import { GOALS_FORM, GOALS_TAB, NEEDS_TAB, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB } from './goals';
+import { GOALS_FORM, GOALS_TAB, NEEDS_TAB, onePerGoal, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB } from './goals';
 import { batchReadPhysicalRows } from './sheets';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -51,7 +51,7 @@ export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: s
   const helper = ownGoal(tabs[GOALS_TAB], payload.email, s(payload.ref))?.record;
   if (!helper) return refuse(404, 'helper_not_found');
   const goalId = s(payload.goal_id);
-  const goal = goalId ? tabs[GOALS_TAB].find((r) => s(r.record.goal_id) === goalId)?.record : undefined;
+  const goal = goalId ? onePerGoal(tabs[GOALS_TAB].map((r) => r.record)).find((r) => s(r.goal_id) === goalId) : undefined;
   if (!goal || s(goal.wall_status) !== 'shown') return refuse(404, 'goal_not_found');
   const email = s(helper.email).toLowerCase();
   // No offer on your own goal, and none on a goal whose sender did not tick introductions (Scooter, 28 Dec
