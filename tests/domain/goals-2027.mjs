@@ -586,11 +586,12 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
 // Two saves of one submission at the same moment leave two rows with one goal_id (review, 28 Dec 2026).
 {
   world = freshWorld();
+  // Saved first, so the tabs exist as they do on the live sheet.
+  await submit({ submission_id: 'solo_1', email: 'sol@example.com', goal: 'Learn to swim', offer_help: true });
   const same = { submission_id: 'twin_1', email: 'tia@example.com', name: 'Tia Twin', goal: 'Open a studio' };
   eq((await Promise.all([submit(same), submit(same)])).map((r) => r.status), [200, 200], 'both saves are answered');
   const twins = () => rowsOf('goals_2027').filter((r) => r.submission_id === 'twin_1');
   eq([twins().length, new Set(twins().map((r) => r.goal_id)).size], [2, 1], 'two rows, one goal id');
-  await submit({ submission_id: 'solo_1', email: 'sol@example.com', goal: 'Learn to swim', offer_help: true });
   const id = twins()[0].goal_id;
   const shownAs = async () => (await op('GET', '/api/goals-2027')).data.goals.filter((g) => g.goal === 'Open a studio').map((g) => g.wall_status);
   const cards = async () => (await wall()).data.goals.filter((g) => g.goal === 'Open a studio').length;
