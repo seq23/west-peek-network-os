@@ -11,9 +11,9 @@
  * the rest is _shared/goalOffers.ts. A failed save is a 503 and never "ok". Nothing here sends email.
  */
 import { s } from '../../_shared/community';
-import { doorGate, json, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { doorGate, json, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 import { OFFERS_TAB, saveOffer, saveWants } from '../../_shared/goalOffers';
-import { GOALS_TAB, NEED_TOLD_TAB, NEEDS_TAB, prepareGoals, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
+import { GOALS_TAB, NEED_TOLD_TAB, NEEDS_TAB, readGoalTabs, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
@@ -49,9 +49,9 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   const refused = doorGate(request, env);
   if (refused) return refused;
   try {
-    await prepareGoals(env);
-    const [records, offers, needs, told] = await Promise.all([rows(env, GOALS_TAB), rows(env, OFFERS_TAB), rows(env, NEEDS_TAB), rows(env, NEED_TOLD_TAB)]);
-    return json({ ok: true, ...wallView(records.map((r) => r.record), new URL(request.url).searchParams.get('include_test') === '1', offers.map((r) => r.record), needs.map((r) => r.record), told.map((r) => r.record)) });
+    const tabs = await readGoalTabs(env, [GOALS_TAB, OFFERS_TAB, NEEDS_TAB, NEED_TOLD_TAB]);
+    const [records, offers, needs, told] = [GOALS_TAB, OFFERS_TAB, NEEDS_TAB, NEED_TOLD_TAB].map((tab) => tabs[tab as keyof typeof tabs].map((r) => r.record));
+    return json({ ok: true, ...wallView(records, new URL(request.url).searchParams.get('include_test') === '1', offers, needs, told) });
   } catch (error) {
     return storeUnavailable(error);
   }

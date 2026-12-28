@@ -28,12 +28,14 @@ export async function upsertSiteFormContact(
   proof: ProofContext,
   // newContactTags: added only when this call creates the contact. onlyUpdateTagged: an existing
   // contact without this tag is left exactly as it is (a TEST submission never rewrites a real record).
-  options: { newContactTags?: string[]; onlyUpdateTagged?: string } = {}
+  // contacts: the whole tab, read by the caller a moment ago in the same read as its other tabs.
+  options: { newContactTags?: string[]; onlyUpdateTagged?: string; contacts?: Array<{ rowNumber: number; record: Record<string, string> }> } = {}
 ) {
   const email = text(payload.email).toLowerCase();
-  const match = await findSiteFormContact(env, email, proof);
+  const read = options.contacts && findExistingContact(options.contacts, email, proof);
+  const match = options.contacts ? read : await findSiteFormContact(env, email, proof);
   if (match) {
-    const record = await readRowRecord(env, 'contacts', match.rowNumber);
+    const record = read ? read.record : await readRowRecord(env, 'contacts', match.rowNumber);
     // The row moved between the two reads (a row deleted above it): refuse rather than overwrite
     // someone else's contact; the caller answers 503 and the site alarms sheet_failed.
     if (!record || String(record.email || '').trim().toLowerCase() !== email) throw new Error('SHEETS_READBACK_STALE:contacts:row_moved');

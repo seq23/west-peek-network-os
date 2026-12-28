@@ -8,7 +8,8 @@
  */
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv } from './communityStore';
-import { GOALS_FORM, GOALS_TAB, NEEDS_TAB, ownGoal, prepareGoals, saveGoalRow, WANTS_TAB } from './goals';
+import { GOALS_FORM, GOALS_TAB, NEEDS_TAB, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB } from './goals';
+import { batchReadPhysicalRows } from './sheets';
 import { upsertSiteFormContact } from './siteFormIntake';
 
 export const OFFERS_TAB = 'goals_2027_help_offers';
@@ -27,15 +28,16 @@ export async function saveWants(env: CommunityEnv, payload: Row, submissionId: s
   const wants = picked(payload.wants, WANTS);
   const ways = picked(payload.ways, WAYS);
   if (!wants.length && !ways.length) return refuse(400, 'missing_wants');
-  await prepareGoals(env);
-  const goal = await ownGoal(env, payload.email, submissionId);
+  const tabs = await readGoalTabs(env, [GOALS_TAB, WANTS_TAB]);
+  const goal = ownGoal(tabs[GOALS_TAB], payload.email, submissionId);
   if (!goal) return refuse(404, 'goal_not_found');
-  await saveGoalRow(env, WANTS_TAB, s(goal.record.goal_id), { wants: wants.join(','), ways: ways.join(',') });
+  await saveGoalRow(env, WANTS_TAB, s(goal.record.goal_id), { wants: wants.join(','), ways: ways.join(',') }, tabs[WANTS_TAB]);
   const test = truthy(goal.record.test);
+  const { contacts } = await batchReadPhysicalRows(env, ['contacts']);
   await upsertSiteFormContact(env, {
     email: s(goal.record.email), name: s(goal.record.name), host: s(goal.record.host), form: GOALS_FORM, submission_id: submissionId,
     what_would_help: labels(wants.join(','), WANTS).join(', ') || undefined, how_they_can_help: labels(ways.join(','), WAYS).join(', ') || undefined
-  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '' });
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '', contacts });
   return { ok: true as const, result: 'wants_saved' };
 }
 
@@ -44,24 +46,25 @@ export async function saveWants(env: CommunityEnv, payload: Row, submissionId: s
  * so their name, address and ways come from that record and nothing a caller types is carried.
  */
 export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: string) {
-  await prepareGoals(env);
-  const helper = (await ownGoal(env, payload.email, s(payload.ref)))?.record;
+  // One read for all four. Trouble reading the need never loses the offer.
+  const tabs = await readGoalTabs(env, [GOALS_TAB, OFFERS_TAB, WANTS_TAB, NEEDS_TAB], [NEEDS_TAB]);
+  const helper = ownGoal(tabs[GOALS_TAB], payload.email, s(payload.ref))?.record;
   if (!helper) return refuse(404, 'helper_not_found');
   const goalId = s(payload.goal_id);
-  const goal = goalId ? (await rows(env, GOALS_TAB)).find((r) => s(r.record.goal_id) === goalId)?.record : undefined;
+  const goal = goalId ? tabs[GOALS_TAB].find((r) => s(r.record.goal_id) === goalId)?.record : undefined;
   if (!goal || s(goal.wall_status) !== 'shown') return refuse(404, 'goal_not_found');
   const email = s(helper.email).toLowerCase();
   // Every goal on the wall takes an offer (Scooter, 27 Dec 2026), except the helper's own. A partner decides
   // whether to connect them; the goal row says whether its sender asked for introductions.
   if (s(goal.email).toLowerCase() === email) return refuse(409, 'not_open');
-  const offers = (await rows(env, OFFERS_TAB)).map((r) => r.record);
+  const offers = tabs[OFFERS_TAB].map((r) => r.record);
   // A retry, or the same person tapping the same goal again, is one offer.
   if (offers.some((o) => s(o.submission_id) === submissionId || (s(o.goal_id) === goalId && s(o.helper_email).toLowerCase() === email))) {
     return { ok: true as const, result: 'duplicate_ignored' };
   }
-  const answers = (await rows(env, WANTS_TAB)).find((r) => s(r.record.goal_id) === s(helper.goal_id))?.record;
-  // What they said they need, so goal, need and helper sit on one row. Trouble reading it never loses the offer.
-  const need = await rows(env, NEEDS_TAB).then((all) => s(all.find((r) => s(r.record.goal_id) === goalId)?.record.need), () => '');
+  const answers = tabs[WANTS_TAB].find((r) => s(r.record.goal_id) === s(helper.goal_id))?.record;
+  // What they said they need, so goal, need and helper sit on one row.
+  const need = s(tabs[NEEDS_TAB].find((r) => s(r.record.goal_id) === goalId)?.record.need);
   const now = new Date().toISOString();
   await append(env, OFFERS_TAB, {
     offer_id: `offer_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`, created_at: now, updated_at: now, submission_id: submissionId,

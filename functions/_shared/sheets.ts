@@ -66,27 +66,18 @@ export async function appendRecord(env: RuntimeEnv, tab: SheetTab, record: Recor
   const row = headers.map((header) => serializeCell(record[header]));
   if (row.length !== headers.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:row_length`);
   const range = encodeURIComponent(`${tab}!A:ZZ`);
-  const response = await sheetsFetch(env, token, `values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS`, {
+  const response = await sheetsFetch(env, token, `values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS&includeValuesInResponse=true`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ values: [row] })
   });
   const text = await response.text();
   if (!response.ok) throw new Error(`SHEETS_APPEND_FAILED:${tab}:${response.status}:${text}`);
-  const payload = JSON.parse(text) as { updates?: { updatedRange?: string } };
+  const payload = JSON.parse(text) as { updates?: { updatedRange?: string; updatedData?: { values?: string[][] } } };
   const updatedRange = payload.updates?.updatedRange || '';
   const rowNumber = Number(updatedRange.match(/!(?:[A-Z]+)(\d+):/)?.[1] || updatedRange.match(/!(?:[A-Z]+)(\d+)/)?.[1] || 0);
   if (!rowNumber) throw new Error(`SHEETS_READBACK_STALE:${tab}:missing_updated_range`);
-  const readRange = encodeURIComponent(`${tab}!A${rowNumber}:ZZ${rowNumber}`);
-  const readbackResponse = await sheetsFetch(env, token, `values/${readRange}`);
-  if (!readbackResponse.ok) throw new Error(`SHEETS_READBACK_STALE:${tab}:${readbackResponse.status}:${await readbackResponse.text()}`);
-  const readbackPayload = await readbackResponse.json() as { values?: string[][] };
-  const readbackRow = readbackPayload.values?.[0] || [];
-  const readback = rowToObject([...headers], readbackRow);
-  const uniqueKey = headers[0];
-  if (serializeCell(readback[uniqueKey]) !== serializeCell(record[uniqueKey])) {
-    throw new Error(`SHEETS_READBACK_STALE:${tab}:${uniqueKey}`);
-  }
+  const readback = writtenRow(tab, record, payload.updates?.updatedData);
   return { ...payload, row_number: rowNumber, record: readback };
 }
 
@@ -97,7 +88,7 @@ export async function appendRecord(env: RuntimeEnv, tab: SheetTab, record: Recor
  * needed to update a row it had already found (the site-form intake door, which
  * must update rather than duplicate a contact who submits twice) had no way to
  * do it. This is the same contract as `appendRecord` — headers validated,
- * unknown keys refused, the written row read back and compared — applied to a
+ * unknown keys refused, the row Google says it wrote compared — applied to a
  * row number rather than the end of the tab.
  */
 export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, rowNumber: number, record: Record<string, unknown>) {
@@ -110,31 +101,33 @@ export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, ro
   if (unknownKeys.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:unknown_keys:${unknownKeys.join(',')}`);
   const row = headers.map((header) => serializeCell(record[header]));
   const writeRange = encodeURIComponent(`${tab}!A${rowNumber}:${columnName(headers.length)}${rowNumber}`);
-  const response = await sheetsFetch(env, token, `values/${writeRange}?valueInputOption=USER_ENTERED`, {
+  const response = await sheetsFetch(env, token, `values/${writeRange}?valueInputOption=USER_ENTERED&includeValuesInResponse=true`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ values: [row] })
   });
   if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
-  const readRange = encodeURIComponent(`${tab}!A${rowNumber}:ZZ${rowNumber}`);
-  const readbackResponse = await sheetsFetch(env, token, `values/${readRange}`);
-  if (!readbackResponse.ok) throw new Error(`SHEETS_READBACK_STALE:${tab}:${readbackResponse.status}:${await readbackResponse.text()}`);
-  const readbackPayload = await readbackResponse.json() as { values?: string[][] };
-  const readback = rowToObject([...headers], readbackPayload.values?.[0] || []);
-  const uniqueKey = headers[0];
-  if (serializeCell(readback[uniqueKey]) !== serializeCell(record[uniqueKey])) {
+  const payload = await response.json() as { updatedData?: { values?: string[][] } };
+  return { row_number: rowNumber, record: writtenRow(tab, record, payload.updatedData) };
+}
+
+/** The row as Google says it now stands, from the write's own answer. No answer, or another row's: the write is unproven. */
+function writtenRow(tab: SheetTab, record: Record<string, unknown>, written: { values?: string[][] } | undefined) {
+  const readback = rowToObject([...TAB_HEADERS[tab]], written?.values?.[0] || []);
+  const uniqueKey = TAB_HEADERS[tab][0];
+  if (!written?.values?.length || serializeCell(readback[uniqueKey]) !== serializeCell(record[uniqueKey])) {
     throw new Error(`SHEETS_READBACK_STALE:${tab}:${uniqueKey}`);
   }
-  return { row_number: rowNumber, record: readback };
+  return readback;
 }
 
 const createdTabsChecked = new Map<string, number>();
 
 /** Create each listed tab that does not exist yet, with exactly its contract headers. Additive only. */
-export async function createMissingTabs(env: RuntimeEnv, tabs: readonly SheetTab[]) {
+export async function createMissingTabs(env: RuntimeEnv, tabs: readonly SheetTab[], { recheck = false } = {}) {
   assertSheetsConfigured(env);
   const cacheKey = `${env.GOOGLE_SHEET_ID}:${tabs.join(',')}`;
-  if (Date.now() - (createdTabsChecked.get(cacheKey) || 0) < 10 * 60_000) return { created: [] as string[] };
+  if (!recheck && Date.now() - (createdTabsChecked.get(cacheKey) || 0) < 10 * 60_000) return { created: [] as string[] };
   const token = await getServiceAccountToken(env);
   const metadataResponse = await fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}?fields=sheets.properties`, { headers: { Authorization: `Bearer ${token}` } });
   if (!metadataResponse.ok) throw new Error(`SHEETS_METADATA_READ_FAILED:${metadataResponse.status}:${await metadataResponse.text()}`);
@@ -401,22 +394,38 @@ export async function compactBlankPhysicalRows(env: RuntimeEnv, tab: SheetTab) {
   return { deleted: blankRows.length, remaining_nonblank_rows: nonBlankRows.size, row_count_before: rowCount, row_count_after: rowCount - blankRows.length };
 }
 
-export async function batchReadTabs(env: RuntimeEnv, tabs: SheetTab[]) {
+/** Several whole tabs in ONE read, each record with its physical row number. Every header row is checked. */
+export async function batchReadPhysicalRows(env: RuntimeEnv, tabs: readonly SheetTab[], spare: readonly SheetTab[] = []) {
   assertSheetsConfigured(env);
   const token = await getServiceAccountToken(env);
   const params = new URLSearchParams();
   for (const tab of tabs) params.append('ranges', `${tab}!A:ZZ`);
-  const response = await sheetsReadWithRetry(env, token, `values:batchGet?${params.toString()}`);
+  const response = await sheetsFetch(env, token, `values:batchGet?${params.toString()}`);
   if (!response.ok) throw new Error(`Google Sheets batch read failed: ${response.status} ${await response.text()}`);
   const payload = await response.json() as { valueRanges?: Array<{ range?: string; values?: string[][] }> };
-  const out: Partial<Record<SheetTab, Array<Record<string, unknown>>>> = {};
+  const out: Partial<Record<SheetTab, Array<{ rowNumber: number; record: Record<string, string> }>>> = {};
   for (let index = 0; index < tabs.length; index += 1) {
     const tab = tabs[index];
-    const values = payload.valueRanges?.[index]?.values || [];
-    assertHeaderArray(tab, values[0] || []);
-    out[tab] = rowsToObjects(values);
+    const [header = [], ...rows] = payload.valueRanges?.[index]?.values || [];
+    try {
+      assertHeaderArray(tab, header);
+    } catch (error) {
+      if (!spare.includes(tab)) throw error;
+      // Read as empty. Unchecked again, so a write to it reads the header first and is refused.
+      recentlyValidatedHeaders.delete(`${env.GOOGLE_SHEET_ID}:${tab}`);
+      out[tab] = [];
+      continue;
+    }
+    // Checked just now: the writes that follow need no header read of their own.
+    recentlyValidatedHeaders.set(`${env.GOOGLE_SHEET_ID}:${tab}`, Date.now());
+    out[tab] = rows.map((row, at) => ({ rowNumber: at + 2, record: rowToObject(header, row) }));
   }
-  return out as Record<SheetTab, Array<Record<string, unknown>>>;
+  return out as Record<SheetTab, Array<{ rowNumber: number; record: Record<string, string> }>>;
+}
+
+export async function batchReadTabs(env: RuntimeEnv, tabs: SheetTab[]) {
+  const read = await batchReadPhysicalRows(env, tabs);
+  return Object.fromEntries(tabs.map((tab) => [tab, read[tab].map((row) => row.record)])) as Record<SheetTab, Array<Record<string, unknown>>>;
 }
 
 async function validateTabHeaders(env: RuntimeEnv, token: string, tab: SheetTab) {
@@ -574,26 +583,27 @@ async function getServiceAccountToken(env: RuntimeEnv): Promise<string> {
   return payload.access_token;
 }
 
+// Google answers these for a passing fault (23 Dec 2026: one 503 UNAVAILABLE failed a whole community pull),
+// and 429 once a minute's read quota is used (28 Dec 2026: goal saves shared it with the wall).
+const TRANSIENT_READ_STATUSES = new Set([429, 500, 502, 503]);
+// Two more tries and no more, about 5 seconds of waiting at the longest: the site stops waiting for a save
+// after 20, West Peek OS for the snapshot after 15.
+const READ_RETRY_DELAYS_MS = [1000, 2000];
+const READ_RETRY_SPREAD_MS = 1000;
+
+/** A GET is retried on a passing fault. A write is never sent twice from here. The last answer is returned as it came. */
 async function sheetsFetch(env: RuntimeEnv, token: string, path: string, init: RequestInit = {}) {
-  return fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}/${path}`, {
+  const send = () => fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}/${path}`, {
     ...init,
     headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) }
   });
-}
-
-// Google answers these for a passing fault (23 Dec 2026: one 503 UNAVAILABLE failed a whole community pull).
-const TRANSIENT_READ_STATUSES = new Set([429, 500, 502, 503]);
-// Two more tries and no more. Kept short: West Peek OS stops waiting for the snapshot after 15 seconds.
-const READ_RETRY_DELAYS_MS = [500, 1500];
-
-/** GET only. A write is never sent twice from here. The last answer is returned as it came. */
-async function sheetsReadWithRetry(env: RuntimeEnv, token: string, path: string) {
-  let response = await sheetsFetch(env, token, path);
+  let response = await send();
+  if ((init.method || 'GET') !== 'GET') return response;
   for (const delay of READ_RETRY_DELAYS_MS) {
     if (!TRANSIENT_READ_STATUSES.has(response.status)) break;
     await response.body?.cancel();
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    response = await sheetsFetch(env, token, path);
+    await new Promise((resolve) => setTimeout(resolve, delay + Math.random() * READ_RETRY_SPREAD_MS));
+    response = await send();
   }
   return response;
 }
