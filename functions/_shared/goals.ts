@@ -10,7 +10,7 @@
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv, type Physical } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
-import { batchReadPhysicalRows, createMissingTabs, updateCells, type SheetTab } from './sheets';
+import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
