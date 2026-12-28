@@ -17,9 +17,18 @@ import { upsertSiteFormContact } from './siteFormIntake';
 export const GOALS_TAB = 'goals_2027';
 // A tab of its own: a tab's header row is checked exactly, so goals_2027's never changes.
 export const GOAL_EXTRAS_TAB = 'goals_2027_extras';
-export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB];
+// The question answers, one row per goal (the /nye flow of 25 Dec 2026).
+export const WANTS_TAB = 'goals_2027_wants';
+/** "What specifically do you need help with most". */
+export const NEEDS_TAB = 'goals_2027_needs';
+// Goals whose sender was told, on the form, that their need shows on the wall (Scooter, 27 Dec 2026: show it
+// to everyone). A row here is the only way a need shows for a goal not open to introductions: the older form
+// told a guest it showed only if they ticked that box. A tab of its own, for the same header-row reason.
+export const NEED_TOLD_TAB = 'goals_2027_need_told';
+export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'goals_2027_help_offers'];
 export const GOALS_FORM = GOAL_WALL_TAG;
 export const GOAL_MAX = 180;
+export const NEED_MAX = 180;
 
 /** 'shown' floats on the wall; 'held' was not screened (counted, seen only by its author); 'hidden' was taken off by a partner. */
 export type WallStatus = 'shown' | 'held' | 'hidden';
@@ -36,6 +45,8 @@ const DESCRIPTORS: Record<string, string> = {
 
 // The optional answers after a goal is on the wall, with the longest value the page accepts.
 const DETAIL_LIMITS = { work: 120, linkedin: 240, instagram: 60, website: 240 } as const;
+// Kept with the other question answers: goals_2027_extras is live and its header row never changes.
+const QUESTION_LIMITS = { next_step: 200, pain_point: 200, industry: 200 } as const;
 
 type Row = Record<string, unknown>;
 
@@ -53,11 +64,29 @@ export function wallLabel(record: Row) {
 
 export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(record.goal), label: wallLabel(record) });
 
-/** The public wall: newest first. A partner's "hidden" leaves the count too; "held" is counted only. */
-export function wallView(records: Row[], includeTest: boolean, limit = 40) {
+/** The public wall: newest first, the newest `perRole` of EACH role, open to introductions or not, so
+ *  neither the role filter nor the helper's list loses a card to busier ones. A partner's "hidden" leaves
+ *  the count too; "held" is counted only. `offers` adds one Matched mark per card, never a person. */
+export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], needs: Row[] = [], told: Row[] = [], perRole = 40) {
+  const needOf = new Map(needs.map((n) => [s(n.goal_id), s(n.need)]));
+  const wasTold = new Set(told.filter((t) => truthy(t.told)).map((t) => s(t.goal_id)));
+  const matched = new Set(offers.filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
   const counted = records.filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
-  const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse().slice(0, limit).map(wallCard);
-  return { count: counted.length, goals };
+  const taken = new Map<string, number>();
+  const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse()
+    .filter((r) => {
+      // The role as the wall words it, which is what the site filters on.
+      const group = `${DESCRIPTORS[s(r.describe).toLowerCase()] || DESCRIPTORS['community member']}|${s(r.intro_opt_in) === 'yes'}`;
+      taken.set(group, (taken.get(group) || 0) + 1);
+      return taken.get(group)! <= perRole;
+    })
+    .map((r) => {
+      const open = s(r.intro_opt_in) === 'yes';
+      // Ticking the box was the older form's yes to showing it; otherwise only the marker says they were told.
+      const need = open || wasTold.has(s(r.goal_id)) ? needOf.get(s(r.goal_id)) || '' : '';
+      return { ...wallCard(r), need, open_to_intros: open, matched: matched.has(s(r.goal_id)) };
+    });
+  return { count: counted.length, goals, helping: true };
 }
 
 const cut = (value: unknown, max: number) => s(value).replace(/\s+/g, ' ').trim().slice(0, max);
@@ -69,6 +98,8 @@ export function readGoal(payload: Row) {
     city: cut(payload.city, 40),
     describe: DESCRIPTORS[cut(payload.describe, 40).toLowerCase()] ? cut(payload.describe, 40).toLowerCase() : '',
     goal: cut(payload.goal, GOAL_MAX),
+    need: cut(payload.need, NEED_MAX),
+    need_public: truthy(payload.need_public),
     intro_opt_in: truthy(payload.intro_opt_in),
     offer_help: truthy(payload.offer_help),
     test: payload.test === true || truthy(payload.test)
@@ -79,12 +110,26 @@ export function readGoal(payload: Row) {
   return { ok: true as const, goal };
 }
 
-/** One extras row per goal: written over, never doubled. */
-async function saveExtras(env: CommunityEnv, goalId: string, values: Row) {
+/** One row per goal on a side tab, written over. */
+export async function saveGoalRow(env: CommunityEnv, tab: SheetTab, goalId: string, values: Row) {
   const now = new Date().toISOString();
-  const row = (await rows(env, GOAL_EXTRAS_TAB)).find((r) => s(r.record.goal_id) === goalId);
-  if (row) await update(env, GOAL_EXTRAS_TAB, row, { ...row.record, ...values, updated_at: now });
-  else await append(env, GOAL_EXTRAS_TAB, { goal_id: goalId, created_at: now, updated_at: now, ...values });
+  const row = (await rows(env, tab)).find((r) => s(r.record.goal_id) === goalId);
+  if (row) await update(env, tab, row, { ...row.record, ...values, updated_at: now });
+  else await append(env, tab, { goal_id: goalId, created_at: now, updated_at: now, ...values });
+}
+
+/** The need, then the marker: a marker that fails to save leaves the need off the wall, never on it. */
+async function saveNeed(env: CommunityEnv, goalId: string, goal: { need: string; need_public: boolean }) {
+  if (!goal.need) return;
+  await saveGoalRow(env, NEEDS_TAB, goalId, { need: goal.need });
+  if (goal.need_public) await saveGoalRow(env, NEED_TOLD_TAB, goalId, { told: 'yes' });
+}
+
+/** The goal a sender proves is theirs: the reference only they were given, AND their email. */
+export async function ownGoal(env: CommunityEnv, emailValue: unknown, reference: string) {
+  const email = cut(emailValue, 140).toLowerCase();
+  if (!email || !reference) return undefined;
+  return (await rows(env, GOALS_TAB)).find((r) => s(r.record.submission_id) === reference && s(r.record.email).toLowerCase() === email);
 }
 
 /** Save the member first, then the goal row. A retry with the same submission_id returns the first row. */
@@ -96,7 +141,8 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   const seen = goals.find((r) => s(r.record.submission_id) === submissionId);
   if (seen) {
     // A retry after the second write failed still records the second opt-in.
-    if (read.goal.offer_help) await saveExtras(env, s(seen.record.goal_id), { offer_help: 'yes' });
+    if (read.goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(seen.record.goal_id), { offer_help: 'yes' });
+    await saveNeed(env, s(seen.record.goal_id), read.goal);
     return { ok: true as const, result: 'duplicate_ignored', card: wallCard(seen.record), wall_status: s(seen.record.wall_status) };
   }
 
@@ -121,27 +167,27 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
     test: goal.test ? 'true' : ''
   };
   await append(env, GOALS_TAB, record);
-  if (goal.offer_help) await saveExtras(env, record.goal_id, { offer_help: 'yes' });
+  if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' });
+  await saveNeed(env, record.goal_id, goal);
   return { ok: true as const, result: contact.result, card: wallCard(record), wall_status: record.wall_status };
 }
 
 /** The optional "Tell us more" answers. They go on the member record and the partners' view, never the wall. */
 export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissionId: string) {
-  const email = cut(payload.email, 140).toLowerCase();
-  const details: Record<string, string> = {};
-  for (const [key, max] of Object.entries(DETAIL_LIMITS)) {
-    const value = cut(payload[key], max);
-    if (value) details[key] = value;
-  }
-  if (!Object.keys(details).length) return { ok: false as const, status: 400, error_code: 'missing_details' };
+  const given = (limits: Record<string, number>) => Object.fromEntries(Object.entries(limits).map(([key, max]) => [key, cut(payload[key], max)]).filter(([, value]) => value));
+  const details: Record<string, string> = given(DETAIL_LIMITS);
+  const questions: Record<string, string> = given(QUESTION_LIMITS);
+  if (!Object.keys(details).length && !Object.keys(questions).length) return { ok: false as const, status: 400, error_code: 'missing_details' };
   await prepareGoals(env);
   // Only the guest who sent the goal holds its submission_id (the wall never shows it), and the email must match too.
-  const row = (await rows(env, GOALS_TAB)).find((r) => s(r.record.submission_id) === submissionId && s(r.record.email).toLowerCase() === email);
+  const row = await ownGoal(env, payload.email, submissionId);
   if (!row) return { ok: false as const, status: 404, error_code: 'goal_not_found' };
-  await saveExtras(env, s(row.record.goal_id), details);
+  if (Object.keys(details).length) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(row.record.goal_id), details);
+  if (Object.keys(questions).length) await saveGoalRow(env, WANTS_TAB, s(row.record.goal_id), questions);
   const test = truthy(row.record.test);
   await upsertSiteFormContact(env, {
-    email, name: s(row.record.name), host: s(row.record.host), form: GOALS_FORM, submission_id: submissionId,
+    email: s(row.record.email).toLowerCase(), name: s(row.record.name), host: s(row.record.host), form: GOALS_FORM, submission_id: submissionId,
+    next_step: questions.next_step, pain_point: questions.pain_point, industry: questions.industry,
     work_or_school: details.work, linkedin: details.linkedin, instagram: details.instagram, personal_website: details.website
   }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '' });
   return { ok: true as const, result: 'details_saved' };

@@ -139,7 +139,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(!res.text.includes('Unscreened words') && !res.text.includes('Unknown status words'), 'only an explicit shown is public');
   eq([res.data.goals[0].goal, res.data.goals[0].label], ['Newest shown goal', 'A community member in Brooklyn'], 'newest first, role and city only');
   ok(!res.text.includes('Sam from Harlem'), 'no chosen name on the wall, not even an old one');
-  eq(Object.keys(res.data.goals[0]).sort(), ['goal', 'goal_id', 'label'], 'a card is three fields');
+  eq(Object.keys(res.data.goals[0]).sort(), ['goal', 'goal_id', 'label', 'matched', 'need', 'open_to_intros'], 'an open card: goal, role and city, and what they need');
   ok(!/@|Jordan Guest|contact_/.test(res.text), 'no email, name or contact id on the wall');
 }
 
@@ -232,7 +232,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const [seen] = (await op('GET', '/api/goals-2027')).data.goals;
   eq([seen.offer_help, seen.work, seen.linkedin, seen.website], ['yes', 'Howard University', 'linkedin.com/in/jordan', 'jordan.example'], 'partners see them');
   const open = await wall();
-  eq(Object.keys(open.data.goals[0]).sort(), ['goal', 'goal_id', 'label'], 'a wall card is still three fields');
+  eq(Object.keys(open.data.goals[0]).sort(), ['goal', 'goal_id', 'label', 'matched', 'need', 'open_to_intros'], 'a wall card is goal, label, need and two yes/no marks');
   ok(!/Howard|jordan|detail@/i.test(open.text), 'no detail on the public wall');
 
   // A TEST goal on a real member's address never writes details onto that member.
@@ -300,9 +300,113 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
     const res = await op('POST', '/api/introductions/send', { intro_id: id });
     eq([res.status, res.data.error], [409, 'Introductions from the 2027 goal wall are sent by hand.'], `an approved ${id} is never sent`);
   }
+
+  // The weekly run: a second, untagged row with a wall member's address is the same person.
+  world.google.state.tabs.introductions = [HEAD.introductions];
+  world.google.state.tabs.contacts.push(person('twin', { email: 'Wall@Example.com', person_type: 'investor' }));
+  const weekly = await op('POST', '/api/introductions/recommend', { mode: 'recommended' });
+  const suggested = weekly.data.introductions.flatMap((r) => [r.person_a_id, r.person_b_id]);
+  ok(suggested.includes('friend') && suggested.includes('other'), 'the weekly run still suggests other contacts');
+  ok(!suggested.includes(wallMember.contact_id) && !suggested.includes('twin'), 'the weekly run never suggests a wall member or their untagged duplicate');
 }
 
-// 14. The sheet is down: nothing answers ok.
+// 14. The tap-only answers, the one-tap "I can help with that", the flag and the partner's Matched mark.
+{
+  world = freshWorld();
+  const door = (body) => call('POST', '/api/intake/goals-2027', body);
+  await submit({ submission_id: 'own_1', email: 'owner@example.com', name: 'Olive Owner', goal: 'Open a bakery' });
+  await submit({ submission_id: 'own_2', email: 'closed@example.com', name: 'Cleo Closed', goal: 'Write a book', intro_opt_in: false });
+  await submit({ submission_id: 'own_3', email: 'held@example.com', name: 'Hal Held', goal: 'Held goal', wall_status: 'held' });
+  await submit({ submission_id: 'help_1', email: 'harper@example.com', name: 'Harper Helper', goal: 'Run a marathon', offer_help: true });
+  const goalOf = (ref) => rowsOf('goals_2027').find((r) => r.submission_id === ref).goal_id;
+  let outbound = 0;
+  const sheetFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    if (!/googleapis\.com/.test(String(input)) || String(input).includes('gmail')) outbound += 1;
+    return sheetFetch(input, init);
+  };
+
+  // Step one: only the goal's own reference and email, written over, on the member record.
+  const wants = (over = {}) => door({ kind: 'wants', submission_id: 'own_1', email: 'owner@example.com', wants: ['dinner', 'workshop', 'nonsense'], ways: [], ...over });
+  eq((await wants({ email: 'closed@example.com' })).status, 404, "another person's email cannot write on this goal");
+  eq((await wants({ wants: [], ways: ['nonsense'] })).status, 400, 'nothing chosen is not saved');
+  eq([(await wants()).data.ok, (await wants()).data.ok], [true, true], 'saved, and saved again');
+  eq((await door({ kind: 'wants', submission_id: 'help_1', email: 'harper@example.com', wants: [], ways: ['call', 'advice'] })).data.ok, true, 'how they could help is enough on its own');
+  // Step two: the three newer questions sit with those answers, the older ones stay where they were.
+  const details = await door({ kind: 'details', submission_id: 'own_1', email: 'owner@example.com', next_step: 'A first wholesale order', pain_point: '=HYPERLINK("x")', industry: 'Food', work: 'Howard' });
+  eq(details.data.ok, true, 'the second step saves');
+  eq((await door({ kind: 'details', submission_id: 'own_1', email: 'owner@example.com', industry: 'Bakery' })).data.ok, true, 'one question alone saves');
+  const [row] = rowsOf('goals_2027_wants').filter((r) => r.goal_id === goalOf('own_1'));
+  eq([row.wants, row.ways, row.next_step, row.industry], ['workshop,dinner', '', 'A first wholesale order', 'Bakery'], 'one row, known choices only, nothing wiped');
+  eq(rowsOf('goals_2027_wants').length, 2, 'one row per goal');
+  ok(row.pain_point.startsWith("'="), 'a formula typed into an answer is stored as words');
+  const [person] = contactByEmail('owner@example.com');
+  ok(person.context_summary.includes('next_step: A first wholesale order') && person.context_summary.includes('industry: '), 'the answers are on the person');
+  const seen = (await op('GET', '/api/goals-2027')).data.goals.find((g) => g.name === 'Olive Owner');
+  eq([seen.wants, seen.next_step, seen.industry, seen.work], [['A workshop on it', 'A dinner with the right people'], 'A first wholesale order', 'Bakery', 'Howard'], 'the partner sees them');
+
+  // One tap: no name, email or ways are taken from the caller.
+  const offer = (over = {}) => door({ kind: 'offer', submission_id: 'offer_1', goal_id: goalOf('own_1'), ref: 'help_1', email: 'Harper@example.com', name: 'Forged Name', ways: ['intro'], ...over });
+  eq((await offer({ ref: 'nope' })).data.error_code, 'helper_not_found', 'an unknown reference offers nothing');
+  eq((await offer({ email: 'owner@example.com' })).data.error_code, 'helper_not_found', 'a reference with another email offers nothing');
+  eq((await offer({ ref: goalOf('help_1') })).status, 404, 'the id the wall shows is not a reference');
+  eq((await offer({ goal_id: goalOf('own_3') })).data.error_code, 'goal_not_found', 'a goal off the wall takes none');
+  eq((await offer({ goal_id: goalOf('help_1') })).data.error_code, 'not_open', 'nobody offers on their own goal');
+  eq(rowsOf('goals_2027_help_offers').length, 0, 'a refused tap stores nothing');
+  eq([(await offer()).data.result, (await offer()).data.result, (await offer({ submission_id: 'offer_2' })).data.result], ['offer_saved', 'duplicate_ignored', 'duplicate_ignored'], 'one offer, however often it is tapped');
+  const [flag] = rowsOf('goals_2027_help_offers');
+  eq([flag.helper_name, flag.helper_email, flag.how_they_can_help, flag.goal_owner_name, flag.goal, flag.matched], ['Harper Helper', 'harper@example.com', 'Share their experience on a call, Offer advice', 'Olive Owner', 'Open a bakery', ''], 'the goals sheet row says who, their email, the goal and how');
+
+  const list = async () => (await op('GET', '/api/goals-2027')).data.offers;
+  const [shown] = await list();
+  eq([shown.helper_email, shown.owner_email, shown.goal, shown.ways.length, shown.matched], ['harper@example.com', 'owner@example.com', 'Open a bakery', 2, false], 'the screen shows it flagged');
+  const read = await wall();
+  eq(read.data.helping, true, 'the wall says it can save offers');
+  eq([read.data.approved_offers, read.data.matches], [undefined, undefined], 'no totals');
+  ok(!/@|Harper|Olive/.test(read.text) && read.data.goals.every((g) => g.matched === false), 'an offer puts no name, address or mark on the wall');
+
+  // Matched is the partner's own mark, with an undo.
+  const mark = (matched, offer_id = shown.offer_id) => op('POST', '/api/goals-2027', { offer_id, matched });
+  eq((await call('POST', '/api/goals-2027', { offer_id: shown.offer_id, matched: true }, { secret: SECRET })).status, 401, 'the site secret cannot mark');
+  eq((await mark('yes')).status, 400, 'a mark is true or false');
+  eq((await mark(true, 'offer_nope')).status, 404, 'an unknown offer');
+  const cardOf = async () => (await wall()).data.goals.find((g) => g.goal_id === goalOf('own_1')).matched;
+  eq([(await mark(true)).data.ok, await cardOf()], [true, true], 'marked, and the card says so');
+  eq([(await list())[0].matched, rowsOf('goals_2027_help_offers')[0].matched_by], [true, 'partner@example.com'], 'who marked it is kept');
+  eq([(await mark(false)).data.ok, await cardOf()], [true, false], 'undone');
+  // Typed straight into the sheet counts too.
+  const tab = world.google.state.tabs.goals_2027_help_offers;
+  tab[1][tab[0].indexOf('matched')] = 'Yes';
+  eq(await cardOf(), true, 'a yes typed in the sheet marks the card');
+  eq(outbound, 0, 'no email and no other outside call from any of it');
+  globalThis.fetch = sheetFetch;
+
+  // A TEST offer is cleared; a removed person takes their answers and offers, as helper or as owner.
+  await submit({ submission_id: 'help_2', email: 'dee@example.com', name: 'Dee Helper', goal: 'Learn to sail', offer_help: true });
+  eq((await offer({ submission_id: 'offer_3', ref: 'help_2', email: 'dee@example.com' })).data.ok, true, 'a second helper');
+  eq((await offer({ submission_id: 'offer_4', goal_id: goalOf('help_1'), ref: 'help_2', email: 'dee@example.com', test: true })).data.error_code, undefined, 'a TEST offer is saved');
+  await op('POST', '/api/community/admin', { action: 'clear_test' });
+  eq(rowsOf('goals_2027_help_offers').length, 2, 'the TEST offer is cleared');
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'dee@example.com', confirm: 'dee@example.com' });
+  eq(rowsOf('goals_2027_help_offers').map((r) => r.helper_email), ['harper@example.com'], "a helper's removal takes their offer");
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'owner@example.com', confirm: 'owner@example.com' });
+  eq([rowsOf('goals_2027_help_offers').length, rowsOf('goals_2027_wants').map((r) => r.ways)], [0, ['call,advice']], 'remove me takes their offers and answers');
+}
+
+// 14b. The role filter and the helper's list: an older open goal stays on the wall however many newer goals there are.
+{
+  world = freshWorld();
+  await submit({ describe: 'investor', goal: 'The only investor goal' });
+  await submit({ goal: 'Older open creative goal' });
+  for (let i = 1; i <= 41; i += 1) await submit({ goal: `Creative goal ${i}`, intro_opt_in: false });
+  const { data } = await wall();
+  const goals = data.goals.map((g) => g.goal);
+  eq(goals.filter((g) => g.startsWith('Creative goal')).length, 40, 'the newest 40 of a role that are not open');
+  ok(goals.includes('Older open creative goal') && goals.includes('The only investor goal'), 'open goals and the older role are still there');
+  eq(data.count, 43, 'the count is everyone');
+}
+
+// 15. The sheet is down: nothing answers ok.
 {
   world = freshWorld();
   world.google.state.fail = 503;
@@ -313,6 +417,78 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const view = await op('GET', '/api/goals-2027');
   ok(view.status >= 500 && view.data.ok === false, 'the view says it could not load');
   eq((await call('PUT', '/api/intake/goals-2027', {})).status, 404, 'no other method is routed by the harness');
+}
+
+// 16. "What specifically do you need help with most?" (Scooter, 27 Dec 2026): saved with the goal, on the wall for
+// open goals only, and carried on the offer so goal, need and helper sit on one row.
+{
+  world = freshWorld();
+  const door = (body) => call('POST', '/api/intake/goals-2027', { host: 'joinwestpeek.com', ...body });
+  const long = `  Introductions   to ${'x'.repeat(300)}`;
+  await submit({ submission_id: 'need_1', email: 'nina@example.com', name: 'Nina Needs', goal: 'Open a studio', need: long });
+  await submit({ submission_id: 'need_2', email: 'shy@example.com', name: 'Sam Shy', goal: 'Write a book', intro_opt_in: false, need: 'A private editor' });
+  await submit({ submission_id: 'need_3', email: 'old@example.com', name: 'Old Goal', goal: 'Run a marathon' });
+  await submit({ submission_id: 'need_h', email: 'harper@example.com', name: 'Harper Helper', goal: 'Help people' });
+  await submit({ submission_id: 'need_5', email: 'pat@example.com', name: 'Pat Public', goal: 'Fix up a house', intro_opt_in: false, need: 'A carpenter', need_public: true });
+  const goalOf = (ref) => rowsOf('goals_2027').find((r) => r.submission_id === ref).goal_id;
+  const needOf = (ref) => rowsOf('goals_2027_needs').filter((r) => r.goal_id === goalOf(ref)).map((r) => r.need);
+  eq([needOf('need_1')[0].length, needOf('need_1')[0].startsWith('Introductions to x')], [180, true], 'the need is tidied and capped at the door');
+  eq(needOf('need_3'), [], 'a submission without a need (the live page today) still saves');
+
+  const card = (cards, goal) => cards.find((c) => c.goal === goal);
+  let cards = (await wall()).data.goals;
+  eq(card(cards, 'Open a studio').need, needOf('need_1')[0], 'an open goal shows what they need');
+  eq(card(cards, 'Run a marathon').need, '', 'an older goal has an empty need');
+  eq(card(cards, 'Fix up a house').need, 'A carpenter', 'told it would show: it shows without the introductions box');
+  eq(card(cards, 'Write a book').need, '', 'an older goal closed to introductions was never told, so its need stays off');
+  ok(!JSON.stringify(cards).includes('private editor'), 'nowhere on the wall');
+  eq(rowsOf('goals_2027_need_told').map((r) => [r.goal_id, r.told]), [[goalOf('need_5'), 'yes']], 'only the sender who was told is marked');
+
+  const offer = (over) => door({ kind: 'offer', ref: 'need_h', email: 'harper@example.com', ...over });
+  eq((await offer({ submission_id: 'o_1', goal_id: goalOf('need_1') })).data.ok, true, 'the offer saves');
+  eq((await offer({ submission_id: 'o_2', goal_id: goalOf('need_3') })).data.ok, true, 'an older goal can still be offered help');
+  eq(rowsOf('goals_2027_help_offers').map((r) => [r.goal, r.need, r.helper_name]), [['Open a studio', needOf('need_1')[0], 'Harper Helper'], ['Run a marathon', '', 'Harper Helper']], 'goal, need and helper on one row');
+  const view = (await op('GET', '/api/goals-2027')).data;
+  eq(view.goals.find((g) => g.goal === 'Write a book').need, 'A private editor', 'partners see the need of a closed goal too');
+  eq(view.offers.map((o) => o.need), ['', needOf('need_1')[0]], 'and on each offer, newest first');
+
+  eq((await offer({ submission_id: 'o_closed', goal_id: goalOf('need_2') })).data.result, 'offer_saved', 'a goal closed to introductions still takes an offer');
+
+  // The marker never lands (a changed header): the need stays off the wall, and a retry puts it on.
+  const toldHeader = world.google.state.tabs.goals_2027_need_told[0];
+  world.google.state.tabs.goals_2027_need_told[0] = toldHeader.map((h) => (h === 'told' ? 'tell' : h));
+  const half = { submission_id: 'need_6', email: 'mo@example.com', name: 'Mo Mid', goal: 'Plant a garden', intro_opt_in: false, need: 'Seeds', need_public: true };
+  await submit(half);
+  world.google.state.tabs.goals_2027_need_told[0] = toldHeader;
+  eq(card((await wall()).data.goals, 'Plant a garden').need, '', 'no marker, no need on the wall');
+  await submit(half);
+  eq(card((await wall()).data.goals, 'Plant a garden').need, 'Seeds', 'the retry marks it');
+
+  // The need cannot be read (a changed header): the offer is still saved.
+  await submit({ submission_id: 'need_4', email: 'lee@example.com', name: 'Lee Late', goal: 'Launch a podcast', need: 'An editor' });
+  const header = world.google.state.tabs.goals_2027_needs[0];
+  world.google.state.tabs.goals_2027_needs[0] = header.map((h) => (h === 'need' ? 'needs' : h));
+  const lost = await offer({ submission_id: 'o_3', goal_id: goalOf('need_4') });
+  eq([lost.status, lost.data.ok], [200, true], 'a broken need column never loses an offer');
+  eq(rowsOf('goals_2027_help_offers').filter((r) => r.goal === 'Launch a podcast').map((r) => [r.need, r.helper_email]), [['', 'harper@example.com']], 'saved without the need');
+  world.google.state.tabs.goals_2027_needs[0] = header;
+
+  // A retry records the need the first write lost.
+  const rowsBefore = rowsOf('goals_2027_needs').length;
+  await submit({ submission_id: 'need_3', email: 'old@example.com', name: 'Old Goal', goal: 'Run a marathon', need: 'A running partner' });
+  eq([needOf('need_3'), rowsOf('goals_2027_needs').length], [['A running partner'], rowsBefore + 1], 'the retry adds it once');
+
+  // Remove me takes the need with the goal; Clear TEST takes a TEST need.
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'nina@example.com', confirm: 'nina@example.com' });
+  ok(!JSON.stringify(rowsOf('goals_2027_needs')).includes('Introductions to'), 'remove me takes the need');
+  await submit({ submission_id: 'need_t', email: 'tess@example.com', name: 'Tess Test', goal: 'TEST goal', need: 'TEST need', need_public: true, test: true });
+  const testGoal = goalOf('need_t');
+  const patGoal = goalOf('need_5');
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'pat@example.com', confirm: 'pat@example.com' });
+  ok(!rowsOf('goals_2027_need_told').some((r) => r.goal_id === patGoal), 'remove me takes the marker');
+  await op('POST', '/api/community/admin', { action: 'clear_test' });
+  ok(!rowsOf('goals_2027_need_told').some((r) => r.goal_id === testGoal), 'clearing TEST entries takes a TEST marker');
+  ok(!JSON.stringify(rowsOf('goals_2027_needs')).includes('TEST need'), 'clearing TEST entries takes a TEST need');
 }
 
 console.log(`goals-2027: ${checks} checks passed`);

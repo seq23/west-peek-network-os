@@ -2035,7 +2035,7 @@
       "category": "unit_integration",
       "severity": "HARD FAIL",
       "productionRisk": "A 2027 goal saved without a member record; an email on the public goal wall; an unscreened goal shown to others; a TEST submission rewriting a real member; a failed save answering ok.",
-      "whatItProves": "Runs the shipping middleware and the 2027 goals door and view (transpiled) against an in-memory Google Sheet: secret and session gates, tab creation, member create and link, replay safety, wall and count rules, partner hide, removal and TEST clear, and Sheets outages.",
+      "whatItProves": "Runs the shipping middleware and the 2027 goals door and view (transpiled) against an in-memory Google Sheet: secret and session gates, tab creation, member create and link, replay safety, wall and count rules, partner hide, removal and TEST clear, help answers, offers, approval, the one owner message (fake Gmail), yes or not now, Matched, no introductions for wall members, and Sheets outages.",
       "whatItDoesNotProve": "Does not prove a deployed Network OS, a live Google Sheets write, Google sign-in, or the joinwestpeek.com/nye page.",
       "failureHandling": "Juniper repairs and reruns. Selected lifecycle stage remains blocked.",
       "ownerDecisionNeeded": "NO unless owner-interruption budget applies.",
