@@ -60,7 +60,14 @@ sheet app".
   altered. (`goals_2027_offers` may exist from preview testing; it holds TEST rows only and nothing reads it.)
 - **What they need help with** is on the wall for every goal whose sender was told it would be (Scooter, 27 Dec
   2026): the form sends `need_public`, saved as a row in `goals_2027_need_told`. A goal with no such row shows its
-  need only if it ticked introductions (what the older form promised). Every goal on the wall takes an offer of help.
+  need only if it ticked introductions (what the older form promised).
+- **Introductions and offers (Scooter, 28 Dec 2026):** only a goal whose sender ticked introductions takes an offer
+  of help. The page shows no "Offer help" button on the others and an offer posted straight to the server is answered
+  `not_open`; a blank answer counts as not ticked. The goal and its need still show, and offers saved earlier are kept.
+- **A goal is saved last:** member, then need and marker, then the goal row, so a failed save never leaves a goal
+  without its need. A save that fails and is never retried can leave a need row with no goal row; it holds no name
+  or email, and it is never shown.
+- A row with no `goal_id` is not counted or shown.
 - **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.

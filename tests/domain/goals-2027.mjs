@@ -8,11 +8,8 @@ import { randomBytes } from 'node:crypto';
 import { fakeGoogle, loadFunctions, makeApp, sessionCookie, throwawayKey } from '../integration/community-harness.mjs';
 
 let checks = 0;
-// RED PROOF ONLY (removed in the fix commit): list every failing check in one CI run.
-process.on('exit', () => { if (red.length) { console.log(`RED ${red.length}:\n${red.join('\n')}`); process.exitCode = 1; } });
-const red = [];
-const ok = (c, m) => { try { assert.ok(c, m); } catch { red.push(`RED: ${m}`); } checks += 1; };
-const eq = (a, b, m) => { try { assert.deepEqual(a, b, m); } catch { red.push(`RED: ${m}`); } checks += 1; };
+const ok = (c, m) => { assert.ok(c, m); checks += 1; };
+const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks += 1; };
 
 const fns = await loadFunctions();
 const SECRET = randomBytes(24).toString('hex');

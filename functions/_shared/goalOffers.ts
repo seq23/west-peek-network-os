@@ -54,9 +54,9 @@ export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: s
   const goal = goalId ? tabs[GOALS_TAB].find((r) => s(r.record.goal_id) === goalId)?.record : undefined;
   if (!goal || s(goal.wall_status) !== 'shown') return refuse(404, 'goal_not_found');
   const email = s(helper.email).toLowerCase();
-  // Every goal on the wall takes an offer (Scooter, 27 Dec 2026), except the helper's own. A partner decides
-  // whether to connect them; the goal row says whether its sender asked for introductions.
-  if (s(goal.email).toLowerCase() === email) return refuse(409, 'not_open');
+  // No offer on your own goal, and none on a goal whose sender did not tick introductions (Scooter, 28 Dec
+  // 2026). The page shows no button on those; this is for whoever posts straight here. Blank reads as not ticked.
+  if (s(goal.email).toLowerCase() === email || s(goal.intro_opt_in) !== 'yes') return refuse(409, 'not_open');
   const offers = tabs[OFFERS_TAB].map((r) => r.record);
   // A retry, or the same person tapping the same goal again, is one offer.
   if (offers.some((o) => s(o.submission_id) === submissionId || (s(o.goal_id) === goalId && s(o.helper_email).toLowerCase() === email))) {
