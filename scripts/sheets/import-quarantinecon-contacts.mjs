@@ -88,7 +88,7 @@ async function main() {
 
   let appendResponse = null;
   if (plan.toAppend.length) {
-    appendResponse = await appendValues(token, 'contacts!A:AB', plan.toAppend);
+    appendResponse = await appendValues(token, 'contacts!A:A', plan.toAppend);
     const updatedRows = Number(appendResponse.updates?.updatedRows || 0);
     if (updatedRows !== plan.toAppend.length) {
       throw new Error(`Google Sheets reported ${updatedRows} appended rows; expected ${plan.toAppend.length}. Live readback is required before any retry.`);

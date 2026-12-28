@@ -34,7 +34,7 @@ export function GiveTakePage() {
     if (busy || (confirmText && !window.confirm(confirmText))) return;
     setBusy(ask.gt_id); setStatus('Saving…');
     try { await reviewAsk({ gt_id: ask.gt_id, expected_updated_at: ask.updated_at, ...body }); await load(done); }
-    catch (e) { setStatus(e instanceof Error ? e.message : 'Nothing was changed.'); }
+    catch (e) { setStatus(e instanceof Error ? e.message : 'That could not be confirmed. Refresh and check.'); }
     finally { setBusy(''); }
   }
 

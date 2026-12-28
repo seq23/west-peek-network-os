@@ -8,7 +8,7 @@
  * GET  /api/community/admin  who the master network sheet is shared with (read from Google Drive)
  */
 import { isEmail, s } from '../../_shared/community';
-import { clearTestEntries, json, operator, prepare, removePerson, runRetention, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { clearTestEntries, json, operator, prepare, removePerson, runRetention, storeUnavailable, tracked, type CommunityEnv } from '../../_shared/communityStore';
 import { allowedEmails } from '../../_shared/auth';
 import { readSheetSharing } from '../../_shared/sheets';
 
@@ -27,9 +27,10 @@ export async function onRequestGet({ request, env }: Ctx) {
   }
 }
 
-export async function onRequestPost({ request, env }: Ctx) {
-  const user = await operator(request, env);
+export async function onRequestPost({ request, env: bound }: Ctx) {
+  const user = await operator(request, bound);
   if (user instanceof Response) return user;
+  const env = tracked(bound);
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error: 'Send JSON.' }, { status: 400 }); }
   try {
@@ -49,6 +50,6 @@ export async function onRequestPost({ request, env }: Ctx) {
     }
     return json({ ok: false, error: 'Unknown action.' }, { status: 400 });
   } catch (error) {
-    return storeUnavailable(error);
+    return storeUnavailable(error, env);
   }
 }

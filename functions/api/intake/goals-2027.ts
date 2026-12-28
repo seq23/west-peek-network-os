@@ -11,14 +11,15 @@
  * the rest is _shared/goalOffers.ts. A failed save is a 503 and never "ok". Nothing here sends email.
  */
 import { s } from '../../_shared/community';
-import { doorGate, json, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { doorGate, json, storeUnavailable, tracked, type CommunityEnv } from '../../_shared/communityStore';
 import { OFFERS_TAB, saveOffer, saveWants } from '../../_shared/goalOffers';
 import { ACTIONS_TAB, GOALS_TAB, NEED_TOLD_TAB, NEEDS_TAB, readGoalTabs, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
-export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
-  const refused = doorGate(request, env);
+export async function onRequestPost({ request, env: bound }: { request: Request; env: CommunityEnv }) {
+  const refused = doorGate(request, bound);
   if (refused) return refused;
+  const env = tracked(bound);
   let payload: Record<string, unknown>;
   try { payload = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error_code: 'invalid_json' }, { status: 400 }); }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return json({ ok: false, error_code: 'invalid_json' }, { status: 400 });
@@ -41,7 +42,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     if (!saved.ok) return json({ ok: false, error_code: saved.error_code }, { status: saved.status });
     return json({ ok: true, result: saved.result, card: saved.card, wall_status: saved.wall_status });
   } catch (error) {
-    return storeUnavailable(error);
+    return storeUnavailable(error, env);
   }
 }
 

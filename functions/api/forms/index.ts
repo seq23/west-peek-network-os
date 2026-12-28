@@ -5,7 +5,7 @@
  * Signed-in operators only. Editing an open form changes its joinwestpeek.com page on the next load.
  */
 import { responseDeleteAt, s, truthy, updateTemplate, validateFormInput, parseQuestions } from '../../_shared/community';
-import { append, findRow, json, operator, prepare, rows, runRetention, storeUnavailable, update, type CommunityEnv } from '../../_shared/communityStore';
+import { addVersions, append, findRow, json, operator, prepare, rows, runRetention, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 
 type Ctx = { request: Request; env: CommunityEnv };
 
@@ -53,8 +53,8 @@ export async function onRequestPost({ request, env }: Ctx) {
     const fields = { slug: checked.form.slug, title: checked.form.title, intro: checked.form.intro, kind: checked.form.kind, questions_json: JSON.stringify(checked.form.questions), updated_at: now, updated_by: user.email };
     if (existing) {
       if (s(existing.record.status) !== 'draft' && s(existing.record.slug) !== fields.slug) return json({ ok: false, error: 'A published form keeps its page name, so links already shared keep working.' }, { status: 400 });
-      const saved = await update(env, 'forms', existing, { ...existing.record, ...fields });
-      return json({ ok: true, form_id: s(saved.form_id), updated_at: now });
+      const [saved] = await addVersions(env, 'forms', [{ from: existing, record: { ...existing.record, ...fields } }]);
+      return json({ ok: true, form_id: s(saved.form_id), updated_at: s(saved.updated_at) });
     }
     const formId = `form_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`;
     await append(env, 'forms', { form_id: formId, created_at: now, status: 'draft', created_by: user.email, ...fields });

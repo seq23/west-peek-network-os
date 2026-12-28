@@ -344,7 +344,7 @@ let ask;
   await op('POST', '/api/forms/status', { form_id: old.form_id, action: 'close' });
   // Backdate the close 25 months, as if the form closed long ago; nobody opens Forms after that.
   const [fh, ...fr] = world.google.state.tabs.forms;
-  fr[0][fh.indexOf('closed_at')] = new Date(Date.now() - 25 * 31 * 86400_000).toISOString();
+  fr.at(-1)[fh.indexOf('closed_at')] = new Date(Date.now() - 25 * 31 * 86400_000).toISOString(); // the newest row of the form is the record
   eq(rowsOf('form_responses').length, 1, 'the old answer is still there before any door is called');
   const contactsBefore = JSON.stringify(tab('contacts'));
   // Opening Forms above already ran this sheet's 6-hour check; the same sheet under a new id starts a
@@ -591,6 +591,181 @@ let ask;
   ok(many.errors.some((e) => /up to 40/.test(e)), 'more than 40 questions is refused');
   const one = community.validateFormInput({ title: 'One', questions: [{ type: 'short', label: 'Email' }] });
   eq(one.form.questions[0].id, 'email_answer', 'a question worded like a built-in field gets an id that does not collide');
+}
+
+// ---------------------------------------------------------------- row safety: rows move, answers drop, two partners act at once
+{
+  const isDelete = (method, path, body) => path === ':batchUpdate' && body.requests.some((r) => r.deleteDimension);
+  const isAppend = (name) => (method, path) => path === `/values/${name}!A:A:append`;
+  const isMarks = (method, path) => method === 'GET' && path === '';
+  const state = () => world.google.state;
+  const snapshot = () => JSON.stringify(state().tabs);
+  const emails = (name) => rowsOf(name).map((r) => r.email).filter(Boolean).sort();
+  const sheetRow = (name, record) => tab(name)[0].map((h) => record[h] ?? '');
+  const remove = (email) => op('POST', '/api/community/admin', { action: 'remove_person', email, confirm: email });
+  const answerFrom = (email, slug) => call('POST', '/api/intake/form-response', { submission_id: `rs_${email}`, form_slug: slug, name: email.split('@')[0], email, answers: [], newsletter: 'no' });
+  const formRows = (id) => rowsOf('forms').filter((r) => r.form_id === id);
+  const newest = (id) => formRows(id).sort((a, b) => Date.parse(a.updated_at) - Date.parse(b.updated_at)).at(-1);
+
+  // A sheet that stores "true" as TRUE, two published forms, two guests with an answer each, one ask.
+  async function scene() {
+    world = freshWorld();
+    state().coerce = true;
+    const forms = [];
+    for (const title of ['Supper one', 'Supper two']) {
+      await op('POST', '/api/forms', { title, questions: [{ type: 'short', label: 'Company' }] });
+      const made = (await op('GET', '/api/forms')).data.forms.find((f) => f.title === title);
+      await op('POST', '/api/forms/status', { form_id: made.form_id, action: 'publish' });
+      forms.push((await op('GET', '/api/forms')).data.forms.find((f) => f.title === title));
+    }
+    eq((await answerFrom('ada@example.com', forms[0].slug)).status, 200, 'row safety: the first guest answers');
+    eq((await answerFrom('bea@example.com', forms[0].slug)).status, 200, 'row safety: the second guest answers');
+    eq((await call('POST', '/api/intake/give-take', { submission_id: 'rs_ask', kind: 'ask', name: 'Cal', email: 'cal@example.com', words: 'An intro please', help_kind: 'introduction', newsletter: 'no', test: false })).status, 200, 'row safety: a third guest asks');
+    return forms;
+  }
+  const stranger = () => sheetRow('form_responses', { response_id: 'resp_stranger', email: 'dee@example.com', created_at: new Date().toISOString() });
+
+  // A row added above after the request began and before the delete read the tab: only the right rows go.
+  await scene();
+  state().hooks.push({ on: isMarks, before: () => tab('form_responses').splice(1, 0, stranger()) });
+  let res = await remove('ada@example.com');
+  eq([res.status, res.data.deleted.form_responses], [200, 1], 'a row added above before the read: the delete succeeds');
+  eq(emails('form_responses'), ['bea@example.com', 'dee@example.com'], 'and only the asked-for guest is gone');
+
+  // A row added above BETWEEN the read and the delete (the API deletes by position): said, never "done".
+  await scene();
+  state().hooks.push({ on: isDelete, before: () => tab('form_responses').splice(1, 0, stranger()) });
+  res = await remove('ada@example.com');
+  eq([res.status, res.data.ok, res.data.error_code], [503, false, 'SHEETS_UNCONFIRMED'], 'a row added mid-delete is reported as unconfirmed, not as success');
+  ok(!/Nothing was (changed|deleted)/i.test(res.data.error), 'and it never says nothing changed');
+
+  // The same, for a hand-typed row with no id at the end of the tab, shifted by a row added above it.
+  await scene();
+  tab('form_responses').push(sheetRow('form_responses', { email: 'eve@example.com', name: 'Eve' }));
+  state().hooks.push({ on: isDelete, before: () => tab('form_responses').splice(tab('form_responses').length - 1, 0, stranger()) });
+  res = await remove('eve@example.com');
+  eq([res.status, res.data.error_code], [503, 'SHEETS_UNCONFIRMED'], 'a hand-typed last row shifted mid-delete is reported');
+  res = await remove('eve@example.com');
+  eq([res.status, emails('form_responses').includes('eve@example.com')], [200, false], 'the retry removes the guest');
+  ok(tab('form_responses').every((row) => row.some((cell) => cell !== '')), 'rows are removed, never emptied: no blank row is left');
+
+  // Two partners delete at once: the second to write is refused whole, and its retry is exact.
+  await scene();
+  let other;
+  let afterOther;
+  state().hooks.push({ on: isDelete, before: async () => { other = await remove('bea@example.com'); afterOther = snapshot(); } });
+  res = await remove('ada@example.com');
+  eq(other.status, 200, "the other partner's delete goes through");
+  eq([res.status, res.data.error_code], [409, 'SHEETS_ROWS_MOVED'], 'the overlapping delete is refused');
+  eq(snapshot(), afterOther, 'and it changed nothing');
+  res = await remove('ada@example.com');
+  eq([res.status, res.data.deleted.form_responses, emails('form_responses')], [200, 1, []], 'the retry deletes exactly the other guest');
+  eq(emails('give_take'), ['cal@example.com'], "and the third guest's ask is untouched");
+
+  // The sheet cannot be read: refused, nothing changed.
+  await scene();
+  let before = snapshot();
+  state().hooks.push({ on: isMarks, after: () => new Response('{"error":"down"}', { status: 403 }) });
+  res = await remove('ada@example.com');
+  ok(res.status >= 500 && res.data.ok === false, 'an unreadable sheet refuses the delete');
+  eq(snapshot(), before, 'and nothing is changed');
+
+  // The delete happened but Google's answer was lost: "could not be confirmed", and a retry takes no second row.
+  await scene();
+  state().hooks.push({ on: isDelete, after: () => { throw new TypeError('connection reset'); } });
+  res = await remove('ada@example.com');
+  eq([res.status, res.data.error_code], [503, 'SHEETS_UNCONFIRMED'], 'a lost answer to a delete is unconfirmed');
+  ok(!/Nothing was (changed|deleted)/i.test(res.data.error), 'it does not claim nothing changed');
+  res = await remove('ada@example.com');
+  eq([res.status, res.data.deleted.form_responses, emails('form_responses')], [200, 0, ['bea@example.com']], 'the retry deletes nothing more');
+
+  // Blank ids name no row: other people's hand-typed rows with blank ids all stay.
+  await scene();
+  tab('form_responses').push(sheetRow('form_responses', { email: 'eve@example.com', name: 'Eve' }), sheetRow('form_responses', { email: 'fay@example.com', name: 'Fay' }));
+  tab('intake_queue').push(sheetRow('intake_queue', { source: 'typed_by_hand', parsed_email: 'fay@example.com' }));
+  const intakeBefore = rowsOf('intake_queue').length;
+  res = await remove('eve@example.com');
+  eq([res.status, res.data.deleted.form_responses, res.data.deleted.intake_queue], [200, 1, 0], 'one blank-id row goes');
+  eq([emails('form_responses'), rowsOf('intake_queue').length], [['ada@example.com', 'bea@example.com', 'fay@example.com'], intakeBefore], "no other blank-id row goes with it");
+  eq((await remove('')).status, 400, 'an empty address is refused');
+
+  // Ids handed to the delete itself: a blank one names no row, so no hand-typed row without an id goes.
+  await scene();
+  await remove('nobody@example.com'); // creates the tabs the sheet lacks
+  tab('form_responses').push(sheetRow('form_responses', { email: 'eve@example.com', name: 'Eve' }));
+  tab('intake_queue').push(sheetRow('intake_queue', { source: 'typed_by_hand' }));
+  before = snapshot();
+  await fns.store.deleteRecords(world.env, { responseIds: [''], intakeIds: [' '], gtIds: [''] });
+  eq(snapshot(), before, 'a blank chosen id deletes no row');
+
+  // The delete marker is read BEFORE the rows: another delete landing right after our rows read refuses ours.
+  await scene();
+  await remove('nobody@example.com');
+  state().hooks.push({ on: (method, path) => path === '/values:batchGet', after: async () => { other = await remove('ada@example.com'); afterOther = snapshot(); } });
+  res = await remove('bea@example.com');
+  eq([other.status, res.status, res.data.error_code], [200, 409, 'SHEETS_ROWS_MOVED'], 'rows that moved after the read are never deleted by position');
+  eq(snapshot(), afterOther, 'and the refused delete changed nothing');
+
+  // A header moved by hand: refused, nothing deleted.
+  await scene();
+  const head = tab('form_responses')[0];
+  [head[1], head[2]] = [head[2], head[1]];
+  before = snapshot();
+  res = await remove('ada@example.com');
+  ok(res.status >= 500 && res.data.ok === false, 'a moved header refuses the delete');
+  // A tab the sheet did not have yet may be created (headers only); no row of an existing tab changes.
+  const was = JSON.parse(before), is = JSON.parse(snapshot());
+  for (const name of Object.keys(was)) eq(is[name], was[name], `and nothing is deleted on ${name}`);
+  ok(Object.keys(is).every((name) => name in was || is[name].length === 1), 'a tab created on the way holds its headers only');
+
+  // Several tabs go in one write: all of it or none.
+  await scene();
+  await remove('nobody@example.com'); // creates the tabs the sheet lacks, so the next write is the delete itself
+  before = snapshot();
+  state().failWrites = [500];
+  res = await remove('ada@example.com');
+  eq([res.status, res.data.error_code], [503, 'SHEETS_UNCONFIRMED'], 'a failed write is not reported as finished');
+  eq(snapshot(), before, 'and no tab was half deleted');
+  let writes = [];
+  state().hooks.push({ on: (method, path, body) => { if (isDelete(method, path, body)) writes.push(body.requests.filter((r) => r.deleteDimension).length); return false; } });
+  res = await remove('ada@example.com');
+  eq([res.status, writes], [200, [2]], 'the answer and its Intake Queue item are removed by one request');
+
+  // Publish, close, reopen: a row added above or removed mid-change never lands the change on another form.
+  let forms = await scene();
+  let one = JSON.stringify(newest(forms[0].form_id));
+  state().hooks.push({ on: isAppend('forms'), before: () => tab('forms').splice(1, 0, sheetRow('forms', { form_id: 'form_stranger', title: 'Typed by hand', status: 'draft' })) });
+  res = await op('POST', '/api/forms/status', { form_id: forms[1].form_id, action: 'close' });
+  eq([res.status, newest(forms[1].form_id).status], [200, 'closed'], 'the status change lands on its own form');
+  eq([JSON.stringify(newest(forms[0].form_id)), newest('form_stranger').status], [one, 'draft'], 'and on no other');
+  state().hooks.push({ on: isAppend('forms'), before: () => { state().tabs.forms = tab('forms').filter((row) => !row.includes('form_stranger')); } });
+  res = await op('POST', '/api/forms/status', { form_id: forms[1].form_id, action: 'reopen' });
+  eq([res.status, newest(forms[1].form_id).status, JSON.stringify(newest(forms[0].form_id))], [200, 'open', one], 'a row removed above mid-change moves nothing');
+
+  // Someone else changes, or deletes, the same form mid-change: refused, and our row is taken out.
+  forms = await scene();
+  let id = forms[1].form_id;
+  state().hooks.push({ on: isAppend('forms'), before: () => tab('forms').push(sheetRow('forms', { ...newest(id), title: 'Renamed by the other partner', updated_at: new Date(Date.now() + 5000).toISOString() })) });
+  res = await op('POST', '/api/forms/status', { form_id: id, action: 'close' });
+  eq([res.status, res.data.error_code], [409, 'SHEETS_CHANGED_ELSEWHERE'], 'a change made meanwhile refuses ours');
+  eq([newest(id).title, newest(id).status], ['Renamed by the other partner', 'open'], "and theirs stands");
+  state().hooks.push({ on: isAppend('forms'), before: () => { state().tabs.forms = tab('forms').filter((row) => !row.includes(id)); } });
+  res = await op('POST', '/api/forms/status', { form_id: id, action: 'close' });
+  eq([res.status, res.data.error_code, formRows(id).length], [409, 'SHEETS_CHANGED_ELSEWHERE', 0], 'a form deleted meanwhile is not brought back');
+
+  // Delete answers, and its answer lost.
+  forms = await scene();
+  state().hooks.push({ on: isAppend('form_responses'), after: () => { throw new TypeError('connection reset'); } });
+  res = await op('POST', '/api/forms/responses', { form_id: forms[0].form_id, action: 'delete' });
+  eq([res.status, res.data.error_code], [503, 'SHEETS_UNCONFIRMED'], 'a lost answer to a write is unconfirmed');
+  ok(!/Nothing was changed/i.test(res.data.error), 'not "nothing was changed"');
+
+  // Give and Take review, on a sheet that reads "true" back as TRUE.
+  await scene();
+  const asked = (await op('GET', '/api/give-take')).data.asks[0];
+  res = await op('POST', '/api/give-take/review', { gt_id: asked.gt_id, action: 'approve', public_words: 'An intro please', business_only_confirmed: true });
+  eq([res.status, res.data.ok], [200, true], 'approving reports success although the sheet rewrote "true"');
+  eq((await call('GET', '/api/intake/give-take/board')).data.asks.length, 1, 'and the ask is on the board');
 }
 
 console.log(`COMMUNITY FORMS + GIVE AND TAKE OK ${checks} checks`);

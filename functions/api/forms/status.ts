@@ -5,7 +5,7 @@
  * its answers"); the 24-month retention clock starts at close and stops if it is reopened.
  */
 import { nextFormStatus, s } from '../../_shared/community';
-import { findRow, json, operator, prepare, rows, storeUnavailable, update, type CommunityEnv } from '../../_shared/communityStore';
+import { addVersions, findRow, json, operator, prepare, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
   const user = await operator(request, env);
@@ -22,8 +22,8 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     const record = { ...row.record, status: next, updated_at: now, updated_by: user.email,
       published_at: s(body.action) === 'publish' || s(body.action) === 'reopen' ? now : s(row.record.published_at),
       closed_at: next === 'closed' ? now : '' };
-    await update(env, 'forms', row, record);
-    return json({ ok: true, status: next, updated_at: now });
+    const [saved] = await addVersions(env, 'forms', [{ from: row, record }]);
+    return json({ ok: true, status: next, updated_at: s(saved.updated_at) });
   } catch (error) {
     return storeUnavailable(error);
   }

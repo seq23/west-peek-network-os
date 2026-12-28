@@ -17,7 +17,9 @@ async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const payload = await response.json().catch(() => null) as (T & { ok?: boolean; error?: string; errors?: string[] }) | null;
   if (response.status === 401) throw new Error('Your sign-in has ended. Reload the page and sign in again.');
   if (!response.ok || !payload || payload.ok === false) {
-    const err = new Error(payload?.errors?.join(' ') || payload?.error || `Something went wrong (${response.status}). Nothing was changed.`);
+    // With no answer to read, a change may or may not have been made: never claim it was not.
+    const unread = !init?.method || init.method === 'GET' ? 'Try again in a minute.' : 'It could not be confirmed: refresh and check before trying again.';
+    const err = new Error(payload?.errors?.join(' ') || payload?.error || `Something went wrong (${response.status}). ${unread}`);
     (err as Error & { status?: number }).status = response.status;
     throw err;
   }

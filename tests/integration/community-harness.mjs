@@ -92,9 +92,13 @@ const colIndex = (letters) => letters.split('').reduce((n, c) => n * 26 + (c.cha
 /**
  * The Google surface sheets.ts calls. `tabs` is { name: string[][] } (row 0 = headers).
  * `fail` makes every Sheets call answer that status; `sharing` is the Drive permissions list.
+ * `hooks` run once around a matching Sheets call ({ on(method, path, body), before?, after? }), so a
+ * test can move rows or drop an answer in the middle of an action. `coerce` stores true/false the way
+ * USER_ENTERED does (read back as TRUE/FALSE). `marks` is the spreadsheet's developer metadata: a
+ * batchUpdate applies whole or not at all, and a metadataId that is already there refuses it.
  */
 export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
-  const state = { tabs: {}, ids: {}, nextId: 100, fail: 0, failReads: [], failWrites: [], calls: [], sharing: [{ type: 'user', role: 'owner', emailAddress: 'sequoia@westpeek.ventures' }, { type: 'user', role: 'writer', emailAddress: 'network-os@service.iam.gserviceaccount.com' }] };
+  const state = { tabs: {}, ids: {}, nextId: 100, marks: [], hooks: [], coerce: false, fail: 0, failReads: [], failWrites: [], calls: [], sharing: [{ type: 'user', role: 'owner', emailAddress: 'sequoia@westpeek.ventures' }, { type: 'user', role: 'writer', emailAddress: 'network-os@service.iam.gserviceaccount.com' }] };
   for (const [name, rows] of Object.entries(initialTabs)) { state.tabs[name] = rows.map((r) => [...r]); state.ids[name] = state.nextId++; }
   const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   function parseRange(raw) {
@@ -104,7 +108,20 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
     const m = cells.match(/^([A-Z]*)(\d*):([A-Z]*)(\d*)$/);
     return { tab, startRow: m && m[2] ? Number(m[2]) : 1, endRow: m && m[4] ? Number(m[4]) : Infinity, startCol: m && m[1] ? colIndex(m[1]) : 1 };
   }
+  const entered = (cell) => (state.coerce && /^(true|false)$/i.test(String(cell)) ? String(cell).toUpperCase() : String(cell));
   async function fetchImpl(input, init = {}) {
+    const url = new URL(typeof input === 'string' ? input : input.url);
+    if (url.host !== 'sheets.googleapis.com' || !state.hooks.length) return handle(input, init);
+    const method = (init.method || 'GET').toUpperCase();
+    const path = decodeURIComponent(url.pathname.replace(/^\/v4\/spreadsheets\/[^/:]+/, ''));
+    const at = state.hooks.findIndex((hook) => hook.on(method, path, init.body ? JSON.parse(init.body) : null));
+    if (at < 0) return handle(input, init);
+    const [hook] = state.hooks.splice(at, 1);
+    await hook.before?.(state);
+    const response = await handle(input, init);
+    return (await hook.after?.(state, response)) || response;
+  }
+  async function handle(input, init = {}) {
     const url = new URL(typeof input === 'string' ? input : input.url);
     const method = (init.method || 'GET').toUpperCase();
     state.calls.push(`${method} ${url.pathname}`);
@@ -121,10 +138,20 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
     const path = url.pathname.replace(/^\/v4\/spreadsheets\/[^/:]+/, '');
     const body = init.body ? JSON.parse(init.body) : null;
     if (path === '' && method === 'GET') {
-      return reply(200, { sheets: Object.keys(state.tabs).map((title) => ({ properties: { title, sheetId: state.ids[title], gridProperties: { rowCount: Math.max(1000, state.tabs[title].length) } } })) });
+      return reply(200, { developerMetadata: state.marks.map((mark) => ({ ...mark })), sheets: Object.keys(state.tabs).map((title) => ({ properties: { title, sheetId: state.ids[title], gridProperties: { rowCount: Math.max(1000, state.tabs[title].length) } } })) });
     }
     if (path === ':batchUpdate') {
+      // All or nothing, as at Google: every request is checked against what the earlier ones leave.
+      const taken = new Set(state.marks.map((mark) => mark.metadataId));
       for (const r of body.requests) {
+        const id = r.createDeveloperMetadata?.developerMetadata.metadataId;
+        if (id === undefined) continue;
+        if (taken.has(id)) return reply(400, { error: { message: `Invalid requests[0].createDeveloperMetadata: metadataId ${id} already exists.` } });
+        taken.add(id);
+      }
+      for (const r of body.requests) {
+        if (r.createDeveloperMetadata) state.marks.push({ ...r.createDeveloperMetadata.developerMetadata });
+        if (r.deleteDeveloperMetadata) state.marks = state.marks.filter((mark) => mark.metadataId !== r.deleteDeveloperMetadata.dataFilter.developerMetadataLookup.metadataId);
         if (r.addSheet) { const t = r.addSheet.properties.title; if (state.tabs[t]) return reply(400, { error: { message: `A sheet with the name "${t}" already exists.` } }); state.tabs[t] = []; state.ids[t] = state.nextId++; }
         else if (r.deleteDimension) {
           const { sheetId, startIndex, endIndex } = r.deleteDimension.range;
@@ -162,7 +189,7 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
         values.forEach((r, i) => {
           const at = startRow - 1 + i;
           while (rows.length <= at) rows.push([]);
-          r.forEach((cell, j) => { while (rows[at].length < startCol - 1 + j) rows[at].push(''); rows[at][startCol - 1 + j] = String(cell); });
+          r.forEach((cell, j) => { while (rows[at].length < startCol - 1 + j) rows[at].push(''); rows[at][startCol - 1 + j] = entered(cell); });
         });
       }
       return reply(200, { totalUpdatedCells: body.data.length });
@@ -173,16 +200,16 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       const rows = state.tabs[tab];
       if (!rows) return reply(400, { error: { message: `Unable to parse range: ${tab}` } });
       if (valuesMatch[2] === 'append') {
-        rows.push(...body.values.map((r) => r.map(String)));
-        const n = rows.length;
-        const written = url.searchParams.get('includeValuesInResponse') === 'true' ? { updatedData: { values: [[...rows[n - 1]]] } } : {};
-        return reply(200, { updates: { updatedRange: `${tab}!A${n}:ZZ${n}`, ...written } });
+        const first = rows.length + 1;
+        rows.push(...body.values.map((r) => r.map(entered)));
+        const written = url.searchParams.get('includeValuesInResponse') === 'true' ? { updatedData: { values: rows.slice(first - 1).map((r) => [...r]) } } : {};
+        return reply(200, { updates: { updatedRange: `${tab}!A${first}:ZZ${rows.length}`, ...written } });
       }
       if (method === 'PUT') {
         body.values.forEach((r, i) => {
           const at = startRow - 1 + i;
           while (rows.length <= at) rows.push([]);
-          r.forEach((cell, j) => { while (rows[at].length < startCol - 1 + j) rows[at].push(''); rows[at][startCol - 1 + j] = String(cell); });
+          r.forEach((cell, j) => { while (rows[at].length < startCol - 1 + j) rows[at].push(''); rows[at][startCol - 1 + j] = entered(cell); });
         });
         return reply(200, url.searchParams.get('includeValuesInResponse') === 'true' ? { updatedData: { values: [[...rows[startRow - 1]]] } } : {});
       }

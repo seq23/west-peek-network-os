@@ -6,6 +6,9 @@ export interface RuntimeEnv {
   GOOGLE_SHEET_ID?: string;
   GOOGLE_SERVICE_ACCOUNT_EMAIL?: string;
   GOOGLE_PRIVATE_KEY?: string;
+  // Set when a request starts to keep track (communityStore `tracked`): true once any row has been written,
+  // so a later failure is never answered with "Nothing was changed".
+  written?: { any: boolean };
 }
 
 const PROOF_HEADERS = ['proof_run_id', 'proof_test_id', 'proof_fixture', 'proof_status', 'proof_created_at', 'proof_expires_at', 'proof_cleaned_at', 'proof_cleanup_run_id'] as const;
@@ -58,14 +61,23 @@ export function assertSheetsConfigured(env: RuntimeEnv) {
 }
 
 export async function appendRecord(env: RuntimeEnv, tab: SheetTab, record: Record<string, unknown>) {
+  const { records, ...out } = await appendRecords(env, tab, [record]);
+  return { ...out, record: records[0] };
+}
+
+/** Several rows of one tab in ONE write: all of them are added, or none. Nothing already there is touched. */
+export async function appendRecords(env: RuntimeEnv, tab: SheetTab, records: Record<string, unknown>[]) {
   assertSheetsConfigured(env);
   const token = await getServiceAccountToken(env);
   await validateTabHeaders(env, token, tab);
   const headers = TAB_HEADERS[tab];
-  const unknownKeys = Object.keys(record).filter((key) => !headers.includes(key as never));
-  if (unknownKeys.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:unknown_keys:${unknownKeys.join(',')}`);
-  const row = headers.map((header) => serializeCell(record[header]));
-  if (row.length !== headers.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:row_length`);
+  const values = records.map((record) => {
+    const unknownKeys = Object.keys(record).filter((key) => !headers.includes(key as never));
+    if (unknownKeys.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:unknown_keys:${unknownKeys.join(',')}`);
+    const row = headers.map((header) => serializeCell(record[header]));
+    if (row.length !== headers.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:row_length`);
+    return row;
+  });
   // Column A only: Google adds the row beside the last block of cells it finds in this range. With A:ZZ
   // and one blank row in the tab, that block can start mid-row, so each new row landed 16 columns further
   // right, where nothing reads it (28 Dec 2026).
@@ -73,47 +85,20 @@ export async function appendRecord(env: RuntimeEnv, tab: SheetTab, record: Recor
   const response = await sheetsFetch(env, token, `values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS&includeValuesInResponse=true`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ values: [row] })
+    body: JSON.stringify({ values })
   });
-  const text = await response.text();
+  const text = await response.text().catch(() => '');
   if (!response.ok) throw new Error(`SHEETS_APPEND_FAILED:${tab}:${response.status}:${text}`);
-  const payload = JSON.parse(text) as { updates?: { updatedRange?: string; updatedData?: { values?: string[][] } } };
+  if (env.written) env.written.any = true;
+  let payload: { updates?: { updatedRange?: string; updatedData?: { values?: string[][] } } };
+  // Google accepted the rows; an answer cut off on the way back leaves them unconfirmed, not unwritten.
+  try { payload = JSON.parse(text); } catch { throw new Error(`SHEETS_READBACK_STALE:${tab}:unreadable_answer`); }
   const updatedRange = payload.updates?.updatedRange || '';
   const rowNumber = Number(updatedRange.match(/!(?:[A-Z]+)(\d+):/)?.[1] || updatedRange.match(/!(?:[A-Z]+)(\d+)/)?.[1] || 0);
   if (!rowNumber) throw new Error(`SHEETS_READBACK_STALE:${tab}:missing_updated_range`);
   if (!/!A\d+(?::|$)/.test(updatedRange)) throw new Error(`SHEETS_APPEND_SHIFTED:${tab}:${updatedRange}`);
-  const readback = writtenRow(tab, record, payload.updates?.updatedData);
-  return { ...payload, row_number: rowNumber, record: readback };
-}
-
-/**
- * Overwrite one existing physical row with a complete record.
- *
- * `appendRecord` is the only write path this module had, so a caller that
- * needed to update a row it had already found (the site-form intake door, which
- * must update rather than duplicate a contact who submits twice) had no way to
- * do it. This is the same contract as `appendRecord` — headers validated,
- * unknown keys refused, the row Google says it wrote compared — applied to a
- * row number rather than the end of the tab.
- */
-export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, rowNumber: number, record: Record<string, unknown>) {
-  assertSheetsConfigured(env);
-  if (!Number.isInteger(rowNumber) || rowNumber < 2) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:invalid_row_number`);
-  const token = await getServiceAccountToken(env);
-  await validateTabHeaders(env, token, tab);
-  const headers = TAB_HEADERS[tab];
-  const unknownKeys = Object.keys(record).filter((key) => !headers.includes(key as never));
-  if (unknownKeys.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:unknown_keys:${unknownKeys.join(',')}`);
-  const row = headers.map((header) => serializeCell(record[header]));
-  const writeRange = encodeURIComponent(`${tab}!A${rowNumber}:${columnName(headers.length)}${rowNumber}`);
-  const response = await sheetsFetch(env, token, `values/${writeRange}?valueInputOption=USER_ENTERED&includeValuesInResponse=true`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ values: [row] })
-  });
-  if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
-  const payload = await response.json() as { updatedData?: { values?: string[][] } };
-  return { row_number: rowNumber, record: writtenRow(tab, record, payload.updatedData) };
+  const readback = records.map((record, index) => writtenRow(tab, record, payload.updates?.updatedData?.values?.[index]));
+  return { ...payload, row_number: rowNumber, records: readback };
 }
 
 /** One cell, on a row number this request has just read. No other cell is written. */
@@ -130,13 +115,14 @@ export async function updateCell(env: RuntimeEnv, tab: SheetTab, rowNumber: numb
     body: JSON.stringify({ values: [[serializeCell(value)]] })
   });
   if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
+  if (env.written) env.written.any = true;
 }
 
 /** The row as Google says it now stands, from the write's own answer. No answer, or another row's: the write is unproven. */
-function writtenRow(tab: SheetTab, record: Record<string, unknown>, written: { values?: string[][] } | undefined) {
-  const readback = rowToObject([...TAB_HEADERS[tab]], written?.values?.[0] || []);
+function writtenRow(tab: SheetTab, record: Record<string, unknown>, written: string[] | undefined) {
+  const readback = rowToObject([...TAB_HEADERS[tab]], written || []);
   const uniqueKey = TAB_HEADERS[tab][0];
-  if (!written?.values?.length || serializeCell(readback[uniqueKey]) !== serializeCell(record[uniqueKey])) {
+  if (!written || serializeCell(readback[uniqueKey]) !== serializeCell(record[uniqueKey])) {
     throw new Error(`SHEETS_READBACK_STALE:${tab}:${uniqueKey}`);
   }
   return readback;
@@ -278,65 +264,132 @@ export async function readTabPhysicalRows(env: RuntimeEnv, tab: SheetTab) {
   }));
 }
 
-export async function deletePhysicalRows(env: RuntimeEnv, tab: SheetTab, rowNumbers: number[]) {
-  assertSheetsConfigured(env);
-  const uniqueRows = [...new Set(rowNumbers)]
-    .filter((rowNumber) => Number.isInteger(rowNumber) && rowNumber >= 2)
-    .sort((a, b) => b - a);
+/** A change refused because the rows moved or someone else got there first, or one that cannot be proven either way. */
+export type SheetsChangeCode = 'SHEETS_ROWS_MOVED' | 'SHEETS_CHANGED_ELSEWHERE' | 'SHEETS_UNCONFIRMED';
 
-  if (!uniqueRows.length) return { deleted: 0 };
+export class SheetsChangeError extends Error {
+  code: SheetsChangeCode;
 
-  const token = await getServiceAccountToken(env);
-  const metadataResponse = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}?fields=sheets.properties`,
-    { headers: { Authorization: `Bearer ${token}` } }
-  );
-
-  if (!metadataResponse.ok) {
-    throw new Error(`Google Sheets metadata read failed: ${metadataResponse.status} ${await metadataResponse.text()}`);
+  constructor(code: SheetsChangeCode, detail: string) {
+    super(`${code}:${detail}`);
+    this.code = code;
   }
-
-  const metadata = await metadataResponse.json() as {
-    sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
-  };
-
-  const sheet = metadata.sheets?.find((candidate) => candidate.properties?.title === tab);
-  const sheetId = sheet?.properties?.sheetId;
-
-  if (!Number.isInteger(sheetId)) {
-    throw new Error(`Google Sheets tab metadata not found for ${tab}.`);
-  }
-
-  const requests = uniqueRows.map((rowNumber) => ({
-    deleteDimension: {
-      range: {
-        sheetId,
-        dimension: 'ROWS',
-        startIndex: rowNumber - 1,
-        endIndex: rowNumber
-      }
-    }
-  }));
-
-  const response = await fetch(
-    `https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}:batchUpdate`,
-    {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${token}`,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ requests })
-    }
-  );
-
-  if (!response.ok) {
-    throw new Error(`Google Sheets physical row deletion failed for ${tab}: ${response.status} ${await response.text()}`);
-  }
-
-  return { deleted: uniqueRows.length };
 }
 
+export type PhysicalRow = { rowNumber: number; record: Record<string, string> };
+export type TabRows = Partial<Record<SheetTab, PhysicalRow[]>>;
+
+const DELETE_MARK = 'wp_delete_generation';
+const DELETE_MARK_FIRST = 1_000_000_000;
+const DELETE_MARKS_KEPT = 50;
+const DELETE_PASSES = 3;
+
+type Marks = {
+  sheets?: Array<{ properties?: { sheetId?: number; title?: string } }>;
+  developerMetadata?: Array<{ metadataId?: number; metadataKey?: string }>;
+};
+
+async function readMarks(env: RuntimeEnv, token: string) {
+  const response = await sheetsFetch(env, token, '?fields=sheets.properties,developerMetadata');
+  if (!response.ok) throw new Error(`Google Sheets metadata read failed: ${response.status} ${await response.text()}`);
+  const payload = await response.json() as Marks;
+  const marks = (payload.developerMetadata || []).filter((mark) => mark.metadataKey === DELETE_MARK).map((mark) => Number(mark.metadataId || 0));
+  return { sheets: payload.sheets || [], marks };
+}
+
+/** What a row is, wherever it sits: its id, or for a row typed without one, everything it says. */
+function rowIdentity(tab: SheetTab, record: Record<string, string>) {
+  return String(record[TAB_HEADERS[tab][0]] || '').trim() || JSON.stringify(record);
+}
+
+function tally(keys: string[]) {
+  const counts = new Map<string, number>();
+  for (const key of keys) counts.set(key, (counts.get(key) || 0) + 1);
+  return counts;
+}
+
+/** After a delete: every row that was not chosen must still be there, and every chosen row gone. */
+function assertRightRowsWent(tab: SheetTab, before: PhysicalRow[], chosen: PhysicalRow[], after: PhysicalRow[]) {
+  const picked = new Set(chosen.map((row) => row.rowNumber));
+  const stayed = tally(after.map((row) => rowIdentity(tab, row.record)));
+  for (const row of before) {
+    if (picked.has(row.rowNumber) || !Object.values(row.record).some((value) => String(value).trim())) continue;
+    const identity = rowIdentity(tab, row.record);
+    const left = stayed.get(identity) || 0;
+    if (!left) throw new SheetsChangeError('SHEETS_UNCONFIRMED', `${tab}:a_row_that_was_not_chosen_is_missing`);
+    stayed.set(identity, left - 1);
+  }
+  // Word for word, so a newer row of the same id added meanwhile is not mistaken for the old one.
+  const was = tally(before.map((row) => JSON.stringify(row.record)));
+  const taken = tally(chosen.map((row) => JSON.stringify(row.record)));
+  const left = tally(after.map((row) => JSON.stringify(row.record)));
+  for (const [words, count] of taken) {
+    if ((left.get(words) || 0) > (was.get(words) || 0) - count) throw new SheetsChangeError('SHEETS_UNCONFIRMED', `${tab}:a_chosen_row_is_still_there`);
+  }
+}
+
+/**
+ * Delete the rows `choose` picks from a fresh read of `tabs`, and only those.
+ *
+ * The Sheets API deletes rows by position, never by what they say. So the delete and a numbered marker
+ * go in ONE batchUpdate (all of it applies or none): the marker's id is the next one after the marker
+ * read BEFORE the rows, so if another delete ran in between, the id is taken and Google refuses the lot.
+ * The tabs are then read again. A row that was not chosen and is gone, or a chosen row still there,
+ * means the delete landed somewhere else, and that is reported. Rows newly matching are deleted in the
+ * next pass. Rows are removed, never emptied, so no blank row is left behind.
+ *
+ * Not covered: a person sorting or removing rows by hand, or a row added above the target (possible only
+ * where the tab has a row with a blank first column above it), in the one request between the read and
+ * the write. That is reported afterwards, not prevented; the sheet's version history restores the row.
+ */
+export async function deleteChosenRows(env: RuntimeEnv, tabs: readonly SheetTab[], choose: (snapshot: TabRows) => TabRows) {
+  assertSheetsConfigured(env);
+  const token = await getServiceAccountToken(env);
+  const deleted: TabRows = {};
+  let previous: { snapshot: TabRows; chosen: TabRows } | null = null;
+  try {
+    for (let pass = 0; ; pass += 1) {
+      const { sheets, marks } = await readMarks(env, token);
+      const snapshot: TabRows = await batchReadPhysicalRows(env, tabs);
+      if (previous) for (const tab of tabs) assertRightRowsWent(tab, previous.snapshot[tab] || [], previous.chosen[tab] || [], snapshot[tab] || []);
+      const chosen = choose(snapshot);
+      const picked = tabs.filter((tab) => chosen[tab]?.length);
+      if (!picked.length) return { deleted, snapshot };
+      if (pass === DELETE_PASSES) throw new SheetsChangeError('SHEETS_UNCONFIRMED', `${picked.join(',')}:rows_still_there`);
+
+      const next = Math.max(DELETE_MARK_FIRST, ...marks) + 1;
+      const requests: unknown[] = [
+        { createDeveloperMetadata: { developerMetadata: { metadataId: next, metadataKey: DELETE_MARK, metadataValue: String(next), location: { spreadsheet: true }, visibility: 'DOCUMENT' } } },
+        ...marks.filter((mark) => mark <= next - DELETE_MARKS_KEPT).map((mark) => ({ deleteDeveloperMetadata: { dataFilter: { developerMetadataLookup: { metadataId: mark } } } }))
+      ];
+      for (const tab of picked) {
+        const sheetId = sheets.find((sheet) => sheet.properties?.title === tab)?.properties?.sheetId;
+        if (!Number.isInteger(sheetId)) throw new Error(`Google Sheets tab metadata not found for ${tab}.`);
+        // Bottom-up, so one row's removal never moves the next one.
+        for (const row of [...chosen[tab]!].sort((a, b) => b.rowNumber - a.rowNumber)) {
+          requests.push({ deleteDimension: { range: { sheetId, dimension: 'ROWS', startIndex: row.rowNumber - 1, endIndex: row.rowNumber } } });
+        }
+      }
+
+      const response = await sheetsFetch(env, token, ':batchUpdate', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ requests }) });
+      if (!response.ok) {
+        const detail = `${response.status} ${await response.text()}`;
+        if (response.status === 400) throw new SheetsChangeError('SHEETS_ROWS_MOVED', detail);
+        if (response.status >= 500) throw new SheetsChangeError('SHEETS_UNCONFIRMED', detail);
+        throw new Error(`Google Sheets physical row deletion failed: ${detail}`);
+      }
+      if (env.written) env.written.any = true;
+      for (const tab of picked) deleted[tab] = [...(deleted[tab] || []), ...chosen[tab]!];
+      previous = { snapshot, chosen };
+    }
+  } catch (error) {
+    // After a pass has removed rows, or with no answer to a write, "nothing changed" would be a guess.
+    const detail = error instanceof Error ? error.message : String(error);
+    if (error instanceof SheetsChangeError && error.code === 'SHEETS_UNCONFIRMED') throw error;
+    if (previous || detail.startsWith('SHEETS_WRITE_NO_ANSWER')) throw new SheetsChangeError('SHEETS_UNCONFIRMED', detail);
+    throw error;
+  }
+}
 
 
 export async function ensureMinimumPhysicalRows(env: RuntimeEnv, tab: SheetTab, minimumRows = 1000) {
@@ -614,12 +667,20 @@ const READ_RETRY_SPREAD_MS = 1000;
 
 /** A GET is retried on a passing fault. A write is never sent twice from here. The last answer is returned as it came. */
 async function sheetsFetch(env: RuntimeEnv, token: string, path: string, init: RequestInit = {}) {
-  const send = () => fetch(`https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}/${path}`, {
-    ...init,
-    headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) }
-  });
+  const read = (init.method || 'GET') === 'GET';
+  // `?fields=` and `:batchUpdate` hang off the spreadsheet itself, with no slash.
+  const url = `https://sheets.googleapis.com/v4/spreadsheets/${env.GOOGLE_SHEET_ID}${/^[?:]/.test(path) ? '' : '/'}${path}`;
+  const send = async () => {
+    try {
+      return await fetch(url, { ...init, headers: { Authorization: `Bearer ${token}`, ...(init.headers || {}) } });
+    } catch (error) {
+      // A write that got no answer may or may not have happened.
+      if (read) throw error;
+      throw new Error(`SHEETS_WRITE_NO_ANSWER:${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   let response = await send();
-  if ((init.method || 'GET') !== 'GET') return response;
+  if (!read) return response;
   for (const delay of READ_RETRY_DELAYS_MS) {
     if (!TRANSIENT_READ_STATUSES.has(response.status)) break;
     await response.body?.cancel();

@@ -12,12 +12,13 @@
  * a reviewer sees the twin in the Intake Queue (same submission_id) and dismisses it.
  */
 import { DEFAULT_REVIEWER, publicId, readGiveTake, s, truthy } from '../../../_shared/community';
-import { append, doorGate, intakeRow, json, prepare, retentionQuietly, rows, storeUnavailable, type CommunityEnv } from '../../../_shared/communityStore';
+import { append, doorGate, intakeRow, json, prepare, retentionQuietly, rows, storeUnavailable, tracked, type CommunityEnv } from '../../../_shared/communityStore';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../../_shared/siteFormContact';
 
-export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
-  const refused = doorGate(request, env);
+export async function onRequestPost({ request, env: bound }: { request: Request; env: CommunityEnv }) {
+  const refused = doorGate(request, bound);
   if (refused) return refused;
+  const env = tracked(bound);
   let payload: Record<string, unknown>;
   try { payload = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error_code: 'invalid_json' }, { status: 400 }); }
   if (!payload || typeof payload !== 'object' || Array.isArray(payload)) return json({ ok: false, error_code: 'invalid_json' }, { status: 400 });
@@ -52,7 +53,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     }));
     return json({ ok: true, id });
   } catch (error) {
-    return storeUnavailable(error);
+    return storeUnavailable(error, env);
   }
 }
 

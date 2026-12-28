@@ -19,11 +19,13 @@ assert.equal(serializeCell(42), '42');
 assert.equal(serializeCell(null), '');
 assert.equal(serializeCell(undefined), '');
 
-// Both write paths (append and update) must go through it, and the public event form must not echo
-// Google's error text back to a visitor.
+// Both write paths a person's words reach (append and the one-cell update) must go through it, and the
+// public event form must not echo Google's error text back to a visitor.
 const sheets = readFileSync('functions/_shared/sheets.ts', 'utf8');
 assert.match(sheets, /import \{ serializeCell \} from '\.\/sheetCell'/);
-assert.equal((sheets.match(/headers\.map\(\(header\) => serializeCell\(record\[header\]\)\)/g) || []).length, 2, 'append and update both serialize through sheetCell');
+assert.match(sheets, /headers\.map\(\(header\) => serializeCell\(record\[header\]\)\)/, 'append serializes through sheetCell');
+assert.match(sheets, /values: \[\[serializeCell\(value\)\]\]/, 'the one-cell update serializes through sheetCell');
+assert.equal((sheets.match(/valueInputOption=USER_ENTERED/g) || []).length, 2, 'a new write Google reads as typed text must be added here with its serializeCell check');
 assert.ok(!/function serializeCell/.test(sheets), 'no second, unescaped serializeCell may remain in sheets.ts');
 const eventForm = readFileSync('functions/e/[slug].ts', 'utf8');
 assert.ok(!eventForm.includes('sheetsUnavailable'), 'the public event form must answer with its fixed page, never Google error text');

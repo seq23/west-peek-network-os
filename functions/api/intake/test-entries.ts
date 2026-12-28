@@ -15,7 +15,7 @@
  * again and the answer says whether every cleared row is really gone.
  */
 import { matchNamedTestEntries, parseTestTargets, type TestMatch } from '../../_shared/community';
-import { deleteRecords, doorGate, json, prepare, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { deleteRecords, doorGate, json, prepare, rows, storeUnavailable, tracked, type CommunityEnv } from '../../_shared/communityStore';
 import { clearMemberCountCache } from '../../_shared/memberCountCache';
 
 export const CONFIRM_WORDS = 'DELETE TEST ENTRIES';
@@ -28,9 +28,10 @@ async function readAll(env: CommunityEnv) {
 
 const ids = (list: TestMatch[], tab: TestMatch['tab']) => list.filter((m) => m.tab === tab).map((m) => m.id);
 
-export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
-  const refused = doorGate(request, env);
+export async function onRequestPost({ request, env: bound }: { request: Request; env: CommunityEnv }) {
+  const refused = doorGate(request, bound);
   if (refused) return refused;
+  const env = tracked(bound);
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error_code: 'invalid_json' }, { status: 400 }); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ ok: false, error_code: 'invalid_json' }, { status: 400 });
@@ -56,7 +57,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     console.log('community test entries cleared', JSON.stringify({ deleted, still: still.length }));
     return json({ ok: still.length === 0, dry_run: false, deleted, verified_gone: still.length === 0, still, clear, kept }, { status: still.length ? 500 : 200 });
   } catch (error) {
-    return storeUnavailable(error);
+    return storeUnavailable(error, env);
   }
 }
 

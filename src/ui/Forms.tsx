@@ -52,7 +52,7 @@ export function FormsPage({ openIntake }: { openIntake: () => void }) {
       setStatus(publishAfter ? `Published. The page is live at ${fresh ? pageUrl(fresh) : SITE} on its next load.` : draft.status === 'open' ? 'Saved. The live page shows the change on its next load.' : 'Saved as a draft. Nothing is public until you publish it.');
       setDraft(fresh ? toDraft(fresh) : null);
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Could not save. Nothing was changed.';
+      const message = error instanceof Error ? error.message : 'Saving could not be confirmed. Refresh and check.';
       setErrors(message.split(/(?<=\.)\s+(?=[A-Z])/)); setStatus('');
     } finally { setBusy(false); }
   }
@@ -68,7 +68,7 @@ export function FormsPage({ openIntake }: { openIntake: () => void }) {
       const list = await load(action === 'close' ? `Closed. Its ${form.answers} answer(s) are kept.` : `Live at ${pageUrl(form)}.`);
       const fresh = list?.find((f) => f.form_id === form.form_id);
       if (draft?.form_id === form.form_id && fresh) setDraft(toDraft(fresh));
-    } catch (error) { setStatus(error instanceof Error ? error.message : 'Could not change it. Nothing was changed.'); }
+    } catch (error) { setStatus(error instanceof Error ? error.message : 'That could not be confirmed. Refresh and check.'); }
     finally { setBusy(false); }
   }
 
@@ -176,7 +176,7 @@ function AnswersView({ form, onBack, openIntake }: { form: FormSummary; onBack: 
   async function del(action: 'delete' | 'undo') {
     if (action === 'delete' && !window.confirm(`Delete all ${visible.length} answer(s) to "${form.title}"? They are hidden now and gone for good after 30 days, unless you undo it here.`)) return;
     try { const r = await deleteAnswers(form.form_id, action); setStatus(action === 'delete' ? `${r.changed} answer(s) will be deleted in 30 days. Undo any time before then.` : `${r.changed} answer(s) restored.`); await load(); }
-    catch (e) { setStatus(e instanceof Error ? e.message : 'Nothing was changed.'); }
+    catch (e) { setStatus(e instanceof Error ? e.message : 'That could not be confirmed. Refresh and check.'); }
   }
   return <section className="card" aria-labelledby="answers-title">
     <div className="record-header"><div><h2 id="answers-title">Answers to "{form.title}"</h2><p className="muted">{rows ? `${visible.length} answer(s)` : 'Loading…'} · {form.status === 'closed' ? 'closed, answers kept' : form.status}</p></div>
