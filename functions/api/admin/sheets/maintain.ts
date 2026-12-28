@@ -89,7 +89,7 @@ export const onRequestPost: PagesFunction<Env> = async ({ request, env }) => {
 
     if (report.length) {
       const headers = MAINTENANCE_HEADERS.sheet_maintenance_log;
-      await appendValues(env, token, 'sheet_maintenance_log!A:ZZ', report.map((entry) => headers.map((header) => entry[header] || '')));
+      await appendValues(env, token, 'sheet_maintenance_log!A:A', report.map((entry) => headers.map((header) => entry[header] || '')));
     }
 
     return json({

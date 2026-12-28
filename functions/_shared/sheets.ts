@@ -78,7 +78,10 @@ export async function appendRecords(env: RuntimeEnv, tab: SheetTab, records: Rec
     if (row.length !== headers.length) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:row_length`);
     return row;
   });
-  const range = encodeURIComponent(`${tab}!A:ZZ`);
+  // Column A only: Google adds the row beside the last block of cells it finds in this range. With A:ZZ
+  // and one blank row in the tab, that block can start mid-row, so each new row landed 16 columns further
+  // right, where nothing reads it (28 Dec 2026).
+  const range = encodeURIComponent(`${tab}!A:A`);
   const response = await sheetsFetch(env, token, `values/${range}:append?valueInputOption=USER_ENTERED&insertDataOption=INSERT_ROWS&includeValuesInResponse=true`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -93,6 +96,7 @@ export async function appendRecords(env: RuntimeEnv, tab: SheetTab, records: Rec
   const updatedRange = payload.updates?.updatedRange || '';
   const rowNumber = Number(updatedRange.match(/!(?:[A-Z]+)(\d+):/)?.[1] || updatedRange.match(/!(?:[A-Z]+)(\d+)/)?.[1] || 0);
   if (!rowNumber) throw new Error(`SHEETS_READBACK_STALE:${tab}:missing_updated_range`);
+  if (!/!A\d+(?::|$)/.test(updatedRange)) throw new Error(`SHEETS_APPEND_SHIFTED:${tab}:${updatedRange}`);
   const readback = records.map((record, index) => writtenRow(tab, record, payload.updates?.updatedData?.values?.[index]));
   return { ...payload, row_number: rowNumber, records: readback };
 }

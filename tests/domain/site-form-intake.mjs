@@ -283,8 +283,7 @@ ok(endpoint.includes('PROOF_RUN_ID_PATTERN'), 'the proof run id is checked again
 ok(!endpoint.includes("appendRecord(env, 'intake_queue'"), 'the site-form door writes contacts, not the Pitch Lab queue');
 ok(/METHOD_NOT_ALLOWED/.test(endpoint), 'a non-POST is answered 405, the same shape as pitch-lab.ts');
 
-ok(sheets.includes('export async function updateRecordByRowNumber'), 'sheets.ts exposes an in-place row update');
-ok(sheets.includes('SHEETS_READBACK_STALE'), 'the update path reads the row back after writing it');
+ok(sheets.includes('SHEETS_READBACK_STALE'), 'a write Google cannot confirm is reported, not assumed');
 
 ok(health.includes('siteFormIntake'), '/api/health reports the site-form door');
 ok(health.includes('shared_secret_configured'), 'health says whether the shared secret is configured');

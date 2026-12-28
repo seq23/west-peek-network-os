@@ -103,7 +103,7 @@ async function main() {
   if (report.length) {
     const headers = TAB_HEADERS.sheet_maintenance_log;
     const rows = report.map((entry) => headers.map((header) => entry[header] || ''));
-    await appendValues(token, 'sheet_maintenance_log!A:ZZ', rows);
+    await appendValues(token, 'sheet_maintenance_log!A:A', rows);
   }
 
   const summary = summarize(report);

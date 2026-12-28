@@ -7,7 +7,6 @@
 
 import { appendRecord, appendRecords, COMMUNITY_TABS, createMissingTabs, deleteChosenRows, readTabPhysicalRows, SheetsChangeError, TAB_HEADERS, type PhysicalRow, type RuntimeEnv, type SheetTab, type TabRows } from './sheets';
 import { answerText, dueForDeletion, latestById, s, truthy, type Answer, type Row } from './community';
-import { serializeCell } from './sheetCell';
 import { json } from './json';
 import { requireAuthenticatedUser, type AuthEnv } from './auth';
 import { checkSiteFormSecret } from './siteFormContact';
@@ -86,8 +85,10 @@ export async function addVersions(env: RuntimeEnv, tab: SheetTab, changes: Array
     // Always later than the row it replaces, even on a server whose clock runs behind.
     updated_at: new Date(Math.max(Date.now(), writtenAt(from.record) + 1)).toISOString()
   }) as Row);
-  await appendRecords(env, tab, ours);
-  const isOurs = (record: Row) => ours.some((mine) => TAB_HEADERS[tab].every((header) => serializeCell(record[header]) === serializeCell((mine as Row)[header])));
+  const { records: written } = await appendRecords(env, tab, ours);
+  // Ours are the rows that read as Google said it stored them: it rewrites some values ("true" comes back
+  // "TRUE"), so what was sent is not what is read.
+  const isOurs = (record: Row) => written.some((mine) => TAB_HEADERS[tab].every((header) => s(record[header]) === s((mine as Row)[header])));
   try {
     const after = (await readTabPhysicalRows(env, tab)).map((row) => ({ rowNumber: row.rowNumber, record: row.record as Row }));
     const id = idsIn(tab, after);

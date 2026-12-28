@@ -695,7 +695,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   });
   const column = HEAD.goals_2027.indexOf('wall_status');
   const cell = `${String.fromCharCode(65 + column)}3`;
-  eq([sent.length, sent[0].includes(`values/goals_2027!${cell}:${cell}?`), sent[0].endsWith('{"values":[["hidden"]]}'), sent[1].includes('values/goals_2027_actions!A:ZZ:append')], [2, true, true, true], 'two writes: the one cell, then a line');
+  eq([sent.length, sent[0].includes(`values/goals_2027!${cell}:${cell}?`), sent[0].endsWith('{"values":[["hidden"]]}'), sent[1].includes('values/goals_2027_actions!A:A:append')], [2, true, true, true], 'two writes: the one cell, then a line');
   const expected = JSON.parse(goalsBefore);
   expected[2][column] = 'hidden';
   eq(tab('goals_2027'), expected, 'and no other cell of any goal row changes');
@@ -715,7 +715,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const back = await writes(async () => {
     eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back');
   });
-  eq([back.length, back[0].includes('values/goals_2027_actions!A:ZZ:append')], [1, true], 'a put-back writes the line only');
+  eq([back.length, back[0].includes('values/goals_2027_actions!A:A:append')], [1, true], 'a put-back writes the line only');
   eq(await onWall(), ['Learn to swim', 'Open a studio'], 'on the wall again');
   const taken = await helpSwim('offer_shown');
   ok(taken.status !== 404, 'and once put back it is found again');
