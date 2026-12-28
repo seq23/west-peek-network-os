@@ -7,7 +7,7 @@
 import { s, truthy } from '../_shared/community';
 import { json, operator, rows, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
 import { labels, offerForPartner, OFFERS_TAB, setMatched, WANTS } from '../_shared/goalOffers';
-import { GOAL_EXTRAS_TAB, GOALS_TAB, NEEDS_TAB, prepareGoals, setWallStatus, WANTS_TAB, wallLabel } from '../_shared/goals';
+import { GOAL_EXTRAS_TAB, GOALS_TAB, NEEDS_TAB, onePerGoal, prepareGoals, setWallStatus, WANTS_TAB, wallLabel } from '../_shared/goals';
 
 export async function onRequestGet({ request, env }: { request: Request; env: CommunityEnv }) {
   const user = await operator(request, env);
@@ -18,7 +18,7 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
     const answers = new Map((await rows(env, WANTS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
     const offers = (await rows(env, OFFERS_TAB)).map((r) => r.record);
     const needs = new Map((await rows(env, NEEDS_TAB)).map((r) => [s(r.record.goal_id), r.record]));
-    const records = (await rows(env, GOALS_TAB)).map((r) => r.record);
+    const records = onePerGoal((await rows(env, GOALS_TAB)).map((r) => r.record));
     const byId = new Map(records.map((r) => [s(r.goal_id), r]));
     const goals = records.map((record) => {
       const id = s(record.goal_id);

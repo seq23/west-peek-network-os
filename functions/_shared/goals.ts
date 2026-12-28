@@ -64,6 +64,17 @@ export function wallLabel(record: Row) {
 
 export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(record.goal), label: wallLabel(record) });
 
+/** One row per goal. Two saves of one submission at the same moment leave two rows with one goal_id, and
+ *  a hidden copy speaks for both. A row with no goal_id is not a goal (blanked or half typed). */
+export function onePerGoal(records: Row[]) {
+  const byId = new Map<string, Row>();
+  for (const record of records) {
+    const id = s(record.goal_id);
+    if (id && (!byId.has(id) || s(record.wall_status) === 'hidden')) byId.set(id, record);
+  }
+  return [...byId.values()];
+}
+
 /** The public wall: newest first, the newest `perRole` of EACH role, open to introductions or not, so
  *  neither the role filter nor the helper's list loses a card to busier ones. A partner's "hidden" leaves
  *  the count too; "held" is counted only. `offers` adds one Matched mark per card, never a person. */
@@ -71,7 +82,7 @@ export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [
   const needOf = new Map(needs.map((n) => [s(n.goal_id), s(n.need)]));
   const wasTold = new Set(told.filter((t) => truthy(t.told)).map((t) => s(t.goal_id)));
   const matched = new Set(offers.filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
-  const counted = records.filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
+  const counted = onePerGoal(records).filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
   const taken = new Map<string, number>();
   const goals = counted.filter((r) => s(r.wall_status) === 'shown').reverse()
     .filter((r) => {
@@ -146,7 +157,14 @@ export function ownGoal(goals: Physical[], emailValue: unknown, reference: strin
   return goals.find((r) => s(r.record.submission_id) === reference && s(r.record.email).toLowerCase() === email);
 }
 
-/** Save the member first, then the goal row. A retry with the same submission_id returns the first row. */
+/** One goal_id for one submission_id, so a retry after a failed save writes over its own side rows. */
+async function goalIdOf(submissionId: string) {
+  const sum = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(submissionId));
+  return `goal_${[...new Uint8Array(sum)].slice(0, 12).map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+
+/** The member, then the need and its marker, then the goal row: a goal is never on the sheet without the
+ *  need sent with it. A retry with the same submission_id returns the first row. */
 export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: string) {
   const read = readGoal(payload);
   if (!read.ok) return { ok: false as const, status: 400, error_code: read.error_code };
@@ -172,17 +190,17 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
 
   const now = new Date().toISOString();
   const record = {
-    goal_id: `goal_${Date.now()}_${crypto.randomUUID().slice(0, 8)}`, created_at: now, updated_at: now,
+    goal_id: await goalIdOf(submissionId), created_at: now, updated_at: now,
     submission_id: submissionId, contact_id: contact.contact_id, host, name: goal.name, email: goal.email, city: goal.city,
     describe: goal.describe, goal: goal.goal, wall_name: '', intro_opt_in: goal.intro_opt_in ? 'yes' : 'no',
     // Fail closed: only an explicit "shown" from the site's screen puts a goal in front of others.
     wall_status: s(payload.wall_status) === 'shown' ? 'shown' : 'held',
     test: goal.test ? 'true' : ''
   };
+  // Rows left by an earlier try of this submission are written over, not doubled.
+  await saveNeed(env, record.goal_id, goal, tabs[NEEDS_TAB], tabs[NEED_TOLD_TAB]);
   await append(env, GOALS_TAB, record);
-  // A new goal_id has no rows on the side tabs yet.
-  if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' }, []);
-  await saveNeed(env, record.goal_id, goal, [], []);
+  if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' }, tabs[GOAL_EXTRAS_TAB]);
   return { ok: true as const, result: contact.result, card: wallCard(record), wall_status: record.wall_status };
 }
 
@@ -210,8 +228,9 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
 
 export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden') {
   await prepareGoals(env);
-  const row = (await rows(env, GOALS_TAB)).find((r) => s(r.record.goal_id) === goalId);
-  if (!row) return false;
-  await update(env, GOALS_TAB, row, { ...row.record, wall_status: status, updated_at: new Date().toISOString() });
-  return true;
+  // Every copy of the goal, so "Take off the wall" never leaves one public.
+  const copies = goalId ? (await rows(env, GOALS_TAB)).filter((r) => s(r.record.goal_id) === goalId) : [];
+  const updated_at = new Date().toISOString();
+  for (const row of copies) await update(env, GOALS_TAB, row, { ...row.record, wall_status: status, updated_at });
+  return copies.length > 0;
 }
