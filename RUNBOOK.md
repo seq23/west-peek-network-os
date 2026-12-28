@@ -75,16 +75,28 @@ sheet app".
   answer (`goals_2027_extras`, `goals_2027_wants`, `goals_2027_needs`) or a changed contact is a newer row with the
   same `goal_id` or `contact_id`, and the newest by `updated_at` is the one read. So one person can have several rows.
   A newer contact row with a changed email still speaks for the person, and a guest using the old address is
-  added to it without changing the email back. Deletes still remove rows by row number (Remove a person, Clear TEST
-  entries, retention): run those while nobody else is sorting or deleting rows in the sheet.
+  added to it without changing the email back.
+- **Deletes are matched to the row at the moment they happen** (Remove a person, Clear TEST entries, retention, the
+  retention proof). The app reads the tabs, chooses rows by what is on them (email, id, test mark, dates), and sends one
+  `batchUpdate` that removes them on every tab together: all or none. The same batch creates a numbered marker on the
+  spreadsheet (developer metadata `wp_delete_generation`), so a second app delete that read before the first one is
+  meant to be refused ("Nothing was deleted…") and not run on old row numbers. That Google refuses a reused marker
+  number is what its documentation implies; it has been tested against the in-memory sheet only, not real Google.
+  Afterwards the tabs are read again: every chosen row is gone and no other row is. If that cannot be shown, the screen
+  says it could not be confirmed. A row for the same person added during the delete is chosen on the next read and goes
+  too (3 passes at most).
+- **What a delete cannot prevent:** the Sheets API removes rows by position. If someone sorts or removes rows by hand,
+  or a row is added above a chosen one, between the app's read and its delete (one round trip), the wrong row can be
+  removed. The app then says it could not be confirmed; it does not stop it. Restore from the sheet's version history
+  (File → Version history). Do not sort or delete rows by hand while a partner is deleting.
 - **Deletes take only rows proven to be that person's** (or marked test, for Clear TEST): their email on the row, or
   the `goal_id` of a goal that carries it. A blank id never matches anything. Goal rows with no email, side-tab rows
   with no `goal_id`, and rows sharing a `goal_id` with someone else are kept and named on screen for a hand check.
 - **Contacts are kept by those deletes.** To erase a person completely, also delete by hand every `contacts` row that
   has their `contact_id` (there can be several, and an older one may carry an older email).
 - **Hide and put back add a line (28 Dec 2026):** each press appends one row to `goals_2027_actions` (`goal_id`,
-  `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins, so rows moving or a sorted tab
-  change nothing. A tie, an action other than `shown`, or a hidden line with no readable time reads as hidden. A goal
+  `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins, so rows moving or a sorted tab do
+  not change which line counts (the hide's one cell write, next point, is still by row position). A tie, an action other than `shown`, or a hidden line with no readable time reads as hidden. A goal
   with no line keeps what its own `wall_status` cell says.
 - **A hide also writes `hidden` into that goal's `wall_status` cell**, before the line, so a goal stays off the wall
   even if the actions tab is emptied or its lines are lost. It is the only cell the app writes on a goal row, and only
@@ -123,6 +135,13 @@ sheet app".
   `functions/api/community/` (sign-in required).
 - The three tabs are created on first use by `createMissingTabs` (`functions/_shared/sheets.ts`) when the sheet
   does not have them, with exactly their contract headers. An existing tab is never altered.
+- **A change adds a row; nothing is rewritten in place** (edit, publish, close, reopen, Delete answers and its undo,
+  approve or decline, introductions). The row with the newest `updated_at` for an id is the record, so `forms`,
+  `form_responses` and `give_take` can hold several rows for one id. **Editing by hand:** change the newest row.
+  **Removing by hand:** remove every row with that id, or an older version comes back. If someone else changes or
+  deletes the same record at the same moment, the screen says so (409) and the press is not counted.
+- **Before rolling the app back** to a version that does not read the newest row: it takes the first row of an id, so
+  changes made since would appear undone. Delete the older rows of each id first.
 - **Form answers and Give and Take asks/offers write `form_responses` / `give_take` plus an `intake_queue` item,
   never `contacts`** — a reviewer converts them in the Intake Queue (his item 3).
 - Retention (his answers): answers 24 months after their form closes; asks and offers 12 months after they end;
@@ -270,7 +289,7 @@ trigger incidents: `docs/SHEETS_TRIGGER_RECOVERY_RUNBOOK.md`. Full release lifec
 | `scripts/sheets/validate-schema-contract.mjs` | writes use canonical sheet headers |
 | `tests/integration/trigger-sheet-safety.mjs` | Gmail trigger to sheet writes stay safe (`npm run validate:trigger-sheet-proof`) |
 | `scripts/check-no-plaintext-secrets.mjs` | no plaintext secrets committed |
-| `tests/domain/community-forms-give-take.mjs` (`npm run test:community`) | Forms and Give and Take end to end on the shipping handlers over an in-memory sheet: gates, draft/publish/close, the FORM contract, answers to review not contacts, the anonymous board, both-yes intros, exports, retention, TEST clearing, outages |
+| `tests/domain/community-forms-give-take.mjs` (`npm run test:community`) | Forms and Give and Take end to end on the shipping handlers over an in-memory sheet: gates, draft/publish/close, the FORM contract, answers to review not contacts, the anonymous board, both-yes intros, exports, retention, TEST clearing, outages, and rows added, moved or deleted in the middle of a delete or a change |
 | `tests/domain/door-ops-site-check.mjs` (in `npm run test:community`) | door-ops' `--site` Join-button check, and that `--report` writes every outcome for Scooter, a failure as NOT CLEAN, a local run never called live; the fake-entry check's full list, a missing step or no run at all as NOT CLEAN |
 | `scripts/community/first-run.mjs` (`npm run first-run -- --url <preview>`) | a deployed Network OS keeps its sign-in and door gates; then Scooter's first session in a real browser on the built app (fake sheet): make, save, reload, publish a form, see a TEST answer; approve a TEST ask, reload, board carries no name. Prints `FIRST_RUN OK` |
 

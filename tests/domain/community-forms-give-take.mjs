@@ -703,6 +703,7 @@ let ask;
 
   // Several tabs go in one write: all of it or none.
   await scene();
+  await remove('nobody@example.com'); // creates the tabs the sheet lacks, so the next write is the delete itself
   before = snapshot();
   state().failWrites = [500];
   res = await remove('ada@example.com');
