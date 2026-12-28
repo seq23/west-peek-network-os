@@ -350,7 +350,6 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq((await offer({ ref: 'nope' })).data.error_code, 'helper_not_found', 'an unknown reference offers nothing');
   eq((await offer({ email: 'owner@example.com' })).data.error_code, 'helper_not_found', 'a reference with another email offers nothing');
   eq((await offer({ ref: goalOf('help_1') })).status, 404, 'the id the wall shows is not a reference');
-  eq((await offer({ goal_id: goalOf('own_2') })).data.error_code, 'not_open', 'a goal not open to introductions takes no offer');
   eq((await offer({ goal_id: goalOf('own_3') })).data.error_code, 'goal_not_found', 'a goal off the wall takes none');
   eq((await offer({ goal_id: goalOf('help_1') })).data.error_code, 'not_open', 'nobody offers on their own goal');
   eq(rowsOf('goals_2027_help_offers').length, 0, 'a refused tap stores nothing');
@@ -430,6 +429,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   await submit({ submission_id: 'need_2', email: 'shy@example.com', name: 'Sam Shy', goal: 'Write a book', intro_opt_in: false, need: 'A private editor' });
   await submit({ submission_id: 'need_3', email: 'old@example.com', name: 'Old Goal', goal: 'Run a marathon' });
   await submit({ submission_id: 'need_h', email: 'harper@example.com', name: 'Harper Helper', goal: 'Help people' });
+  await submit({ submission_id: 'need_5', email: 'pat@example.com', name: 'Pat Public', goal: 'Fix up a house', intro_opt_in: false, need: 'A carpenter', need_public: true });
   const goalOf = (ref) => rowsOf('goals_2027').find((r) => r.submission_id === ref).goal_id;
   const needOf = (ref) => rowsOf('goals_2027_needs').filter((r) => r.goal_id === goalOf(ref)).map((r) => r.need);
   eq([needOf('need_1')[0].length, needOf('need_1')[0].startsWith('Introductions to x')], [180, true], 'the need is tidied and capped at the door');
@@ -439,8 +439,10 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   let cards = (await wall()).data.goals;
   eq(card(cards, 'Open a studio').need, needOf('need_1')[0], 'an open goal shows what they need');
   eq(card(cards, 'Run a marathon').need, '', 'an older goal has an empty need');
-  eq('need' in card(cards, 'Write a book'), false, 'a goal closed to introductions sends no need');
+  eq(card(cards, 'Fix up a house').need, 'A carpenter', 'told it would show: it shows without the introductions box');
+  eq(card(cards, 'Write a book').need, '', 'an older goal closed to introductions was never told, so its need stays off');
   ok(!JSON.stringify(cards).includes('private editor'), 'nowhere on the wall');
+  eq(rowsOf('goals_2027_need_told').map((r) => [r.goal_id, r.told]), [[goalOf('need_5'), 'yes']], 'only the sender who was told is marked');
 
   const offer = (over) => door({ kind: 'offer', ref: 'need_h', email: 'harper@example.com', ...over });
   eq((await offer({ submission_id: 'o_1', goal_id: goalOf('need_1') })).data.ok, true, 'the offer saves');
@@ -449,6 +451,18 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const view = (await op('GET', '/api/goals-2027')).data;
   eq(view.goals.find((g) => g.goal === 'Write a book').need, 'A private editor', 'partners see the need of a closed goal too');
   eq(view.offers.map((o) => o.need), ['', needOf('need_1')[0]], 'and on each offer, newest first');
+
+  eq((await offer({ submission_id: 'o_closed', goal_id: goalOf('need_2') })).data.result, 'offer_saved', 'a goal closed to introductions still takes an offer');
+
+  // The marker never lands (a changed header): the need stays off the wall, and a retry puts it on.
+  const toldHeader = world.google.state.tabs.goals_2027_need_told[0];
+  world.google.state.tabs.goals_2027_need_told[0] = toldHeader.map((h) => (h === 'told' ? 'tell' : h));
+  const half = { submission_id: 'need_6', email: 'mo@example.com', name: 'Mo Mid', goal: 'Plant a garden', intro_opt_in: false, need: 'Seeds', need_public: true };
+  await submit(half);
+  world.google.state.tabs.goals_2027_need_told[0] = toldHeader;
+  eq(card((await wall()).data.goals, 'Plant a garden').need, '', 'no marker, no need on the wall');
+  await submit(half);
+  eq(card((await wall()).data.goals, 'Plant a garden').need, 'Seeds', 'the retry marks it');
 
   // The need cannot be read (a changed header): the offer is still saved.
   await submit({ submission_id: 'need_4', email: 'lee@example.com', name: 'Lee Late', goal: 'Launch a podcast', need: 'An editor' });
@@ -467,8 +481,13 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   // Remove me takes the need with the goal; Clear TEST takes a TEST need.
   await op('POST', '/api/community/admin', { action: 'remove_person', email: 'nina@example.com', confirm: 'nina@example.com' });
   ok(!JSON.stringify(rowsOf('goals_2027_needs')).includes('Introductions to'), 'remove me takes the need');
-  await submit({ submission_id: 'need_t', email: 'tess@example.com', name: 'Tess Test', goal: 'TEST goal', need: 'TEST need', test: true });
+  await submit({ submission_id: 'need_t', email: 'tess@example.com', name: 'Tess Test', goal: 'TEST goal', need: 'TEST need', need_public: true, test: true });
+  const testGoal = goalOf('need_t');
+  const patGoal = goalOf('need_5');
+  await op('POST', '/api/community/admin', { action: 'remove_person', email: 'pat@example.com', confirm: 'pat@example.com' });
+  ok(!rowsOf('goals_2027_need_told').some((r) => r.goal_id === patGoal), 'remove me takes the marker');
   await op('POST', '/api/community/admin', { action: 'clear_test' });
+  ok(!rowsOf('goals_2027_need_told').some((r) => r.goal_id === testGoal), 'clearing TEST entries takes a TEST marker');
   ok(!JSON.stringify(rowsOf('goals_2027_needs')).includes('TEST need'), 'clearing TEST entries takes a TEST need');
 }
 

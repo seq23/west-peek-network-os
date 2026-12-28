@@ -28,6 +28,7 @@ export const TAB_HEADERS = {
   goals_2027_extras: ['goal_id', 'created_at', 'updated_at', 'offer_help', 'work', 'linkedin', 'instagram', 'website', ...PROOF_HEADERS],
   goals_2027_wants: ['goal_id', 'created_at', 'updated_at', 'wants', 'ways', 'next_step', 'pain_point', 'industry', ...PROOF_HEADERS],
   goals_2027_needs: ['goal_id', 'created_at', 'updated_at', 'need', ...PROOF_HEADERS],
+  goals_2027_need_told: ['goal_id', 'created_at', 'updated_at', 'told', ...PROOF_HEADERS],
   goals_2027_help_offers: ['offer_id', 'created_at', 'updated_at', 'submission_id', 'goal_id', 'helper_goal_id', 'goal_owner_name', 'goal', 'need', 'helper_name', 'helper_email', 'how_they_can_help', 'matched', 'matched_at', 'matched_by', 'test', ...PROOF_HEADERS],
   give_take: ['gt_id', 'created_at', 'updated_at', 'kind', 'public_id', 'ask_public_id', 'status', 'name', 'email', 'words', 'public_words', 'help_kind', 'share_consent_at', 'newsletter', 'email_confirmed_at', 'reviewer', 'reviewed_by', 'reviewed_at', 'business_only_confirmed', 'both_said_yes_at', 'introduced_at', 'intro_note', 'ended_at', 'intake_id', 'host', 'submission_id', 'test', ...PROOF_HEADERS]
 } as const;

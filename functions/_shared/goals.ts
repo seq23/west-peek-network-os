@@ -19,9 +19,13 @@ export const GOALS_TAB = 'goals_2027';
 export const GOAL_EXTRAS_TAB = 'goals_2027_extras';
 // The question answers, one row per goal (the /nye flow of 25 Dec 2026).
 export const WANTS_TAB = 'goals_2027_wants';
-/** "What specifically do you need help with most": shown on the wall only for a goal open to introductions. */
+/** "What specifically do you need help with most". */
 export const NEEDS_TAB = 'goals_2027_needs';
-export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB, NEEDS_TAB, 'goals_2027_help_offers'];
+// Goals whose sender was told, on the form, that their need shows on the wall (Scooter, 27 Dec 2026: show it
+// to everyone). A row here is the only way a need shows for a goal not open to introductions: the older form
+// told a guest it showed only if they ticked that box. A tab of its own, for the same header-row reason.
+export const NEED_TOLD_TAB = 'goals_2027_need_told';
+export const GOALS_TABS: readonly SheetTab[] = [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'goals_2027_help_offers'];
 export const GOALS_FORM = GOAL_WALL_TAG;
 export const GOAL_MAX = 180;
 export const NEED_MAX = 180;
@@ -63,8 +67,9 @@ export const wallCard = (record: Row) => ({ goal_id: s(record.goal_id), goal: s(
 /** The public wall: newest first, the newest `perRole` of EACH role, open to introductions or not, so
  *  neither the role filter nor the helper's list loses a card to busier ones. A partner's "hidden" leaves
  *  the count too; "held" is counted only. `offers` adds one Matched mark per card, never a person. */
-export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], needs: Row[] = [], perRole = 40) {
+export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [], needs: Row[] = [], told: Row[] = [], perRole = 40) {
   const needOf = new Map(needs.map((n) => [s(n.goal_id), s(n.need)]));
+  const wasTold = new Set(told.filter((t) => truthy(t.told)).map((t) => s(t.goal_id)));
   const matched = new Set(offers.filter((o) => truthy(o.matched) && (includeTest || !truthy(o.test))).map((o) => s(o.goal_id)));
   const counted = records.filter((r) => s(r.wall_status) !== 'hidden' && (includeTest || !truthy(r.test)));
   const taken = new Map<string, number>();
@@ -77,8 +82,9 @@ export function wallView(records: Row[], includeTest: boolean, offers: Row[] = [
     })
     .map((r) => {
       const open = s(r.intro_opt_in) === 'yes';
-      // Nobody can offer help on a closed goal, so its need is not sent at all.
-      return { ...wallCard(r), ...(open ? { need: needOf.get(s(r.goal_id)) || '' } : {}), open_to_intros: open, matched: matched.has(s(r.goal_id)) };
+      // Ticking the box was the older form's yes to showing it; otherwise only the marker says they were told.
+      const need = open || wasTold.has(s(r.goal_id)) ? needOf.get(s(r.goal_id)) || '' : '';
+      return { ...wallCard(r), need, open_to_intros: open, matched: matched.has(s(r.goal_id)) };
     });
   return { count: counted.length, goals, helping: true };
 }
@@ -93,6 +99,7 @@ export function readGoal(payload: Row) {
     describe: DESCRIPTORS[cut(payload.describe, 40).toLowerCase()] ? cut(payload.describe, 40).toLowerCase() : '',
     goal: cut(payload.goal, GOAL_MAX),
     need: cut(payload.need, NEED_MAX),
+    need_public: truthy(payload.need_public),
     intro_opt_in: truthy(payload.intro_opt_in),
     offer_help: truthy(payload.offer_help),
     test: payload.test === true || truthy(payload.test)
@@ -109,6 +116,13 @@ export async function saveGoalRow(env: CommunityEnv, tab: SheetTab, goalId: stri
   const row = (await rows(env, tab)).find((r) => s(r.record.goal_id) === goalId);
   if (row) await update(env, tab, row, { ...row.record, ...values, updated_at: now });
   else await append(env, tab, { goal_id: goalId, created_at: now, updated_at: now, ...values });
+}
+
+/** The need, then the marker: a marker that fails to save leaves the need off the wall, never on it. */
+async function saveNeed(env: CommunityEnv, goalId: string, goal: { need: string; need_public: boolean }) {
+  if (!goal.need) return;
+  await saveGoalRow(env, NEEDS_TAB, goalId, { need: goal.need });
+  if (goal.need_public) await saveGoalRow(env, NEED_TOLD_TAB, goalId, { told: 'yes' });
 }
 
 /** The goal a sender proves is theirs: the reference only they were given, AND their email. */
@@ -128,7 +142,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   if (seen) {
     // A retry after the second write failed still records the second opt-in.
     if (read.goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(seen.record.goal_id), { offer_help: 'yes' });
-    if (read.goal.need) await saveGoalRow(env, NEEDS_TAB, s(seen.record.goal_id), { need: read.goal.need });
+    await saveNeed(env, s(seen.record.goal_id), read.goal);
     return { ok: true as const, result: 'duplicate_ignored', card: wallCard(seen.record), wall_status: s(seen.record.wall_status) };
   }
 
@@ -154,7 +168,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   };
   await append(env, GOALS_TAB, record);
   if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' });
-  if (goal.need) await saveGoalRow(env, NEEDS_TAB, record.goal_id, { need: goal.need });
+  await saveNeed(env, record.goal_id, goal);
   return { ok: true as const, result: contact.result, card: wallCard(record), wall_status: record.wall_status };
 }
 

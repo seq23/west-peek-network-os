@@ -13,7 +13,7 @@
 import { s } from '../../_shared/community';
 import { doorGate, json, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 import { OFFERS_TAB, saveOffer, saveWants } from '../../_shared/goalOffers';
-import { GOALS_TAB, NEEDS_TAB, prepareGoals, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
+import { GOALS_TAB, NEED_TOLD_TAB, NEEDS_TAB, prepareGoals, saveGoal, saveGoalDetails, wallView } from '../../_shared/goals';
 import { SITE_FORM_SUBMISSION_ID_HEADER } from '../../_shared/siteFormContact';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
@@ -50,8 +50,8 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   if (refused) return refused;
   try {
     await prepareGoals(env);
-    const [records, offers, needs] = await Promise.all([rows(env, GOALS_TAB), rows(env, OFFERS_TAB), rows(env, NEEDS_TAB)]);
-    return json({ ok: true, ...wallView(records.map((r) => r.record), new URL(request.url).searchParams.get('include_test') === '1', offers.map((r) => r.record), needs.map((r) => r.record)) });
+    const [records, offers, needs, told] = await Promise.all([rows(env, GOALS_TAB), rows(env, OFFERS_TAB), rows(env, NEEDS_TAB), rows(env, NEED_TOLD_TAB)]);
+    return json({ ok: true, ...wallView(records.map((r) => r.record), new URL(request.url).searchParams.get('include_test') === '1', offers.map((r) => r.record), needs.map((r) => r.record), told.map((r) => r.record)) });
   } catch (error) {
     return storeUnavailable(error);
   }

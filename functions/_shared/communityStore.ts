@@ -86,6 +86,8 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
   // An offer goes with its goal, or on its own (a helper's removal, or a TEST offer).
   const offerIds = new Set(pick.offerIds || []);
   if (goalIds.size || offerIds.size) {
+    const told = (await rows(env, 'goals_2027_need_told')).filter((r) => goalIds.has(s(r.record.goal_id)));
+    if (told.length) await deletePhysicalRows(env, 'goals_2027_need_told', told.map((r) => r.rowNumber));
     const needs = (await rows(env, 'goals_2027_needs')).filter((r) => goalIds.has(s(r.record.goal_id)));
     if (needs.length) await deletePhysicalRows(env, 'goals_2027_needs', needs.map((r) => r.rowNumber));
     out.goals_2027_needs = needs.length;
@@ -151,7 +153,7 @@ export async function retentionQuietly(env: RuntimeEnv) {
 
 /** Every TEST entry (the end-to-end test's fake answers, asks and offers), with its intake items. */
 export async function clearTestEntries(env: RuntimeEnv) {
-  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_help_offers']);
+  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_need_told', 'goals_2027_help_offers']);
   const [responses, giveTake, goals, offers] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027'), rows(env, 'goals_2027_help_offers')]);
   return deleteRecords(env, {
     goalIds: goals.filter((r) => truthy(r.record.test)).map((r) => s(r.record.goal_id)),
@@ -164,7 +166,7 @@ export async function clearTestEntries(env: RuntimeEnv) {
 /** "When someone emails asking to be removed": every answer, ask and offer from that address. */
 export async function removePerson(env: RuntimeEnv, email: string) {
   const address = email.trim().toLowerCase();
-  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_help_offers']);
+  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_need_told', 'goals_2027_help_offers']);
   const [responses, giveTake, goals, offers] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027'), rows(env, 'goals_2027_help_offers')]);
   return deleteRecords(env, {
     goalIds: goals.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.goal_id)),

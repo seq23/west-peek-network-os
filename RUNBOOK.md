@@ -56,8 +56,11 @@ sheet app".
 ## The 2027 goal wall (Scooter, 24 and 25 Dec 2026)
 - One screen, **2027 Goals** (`src/ui/Goals2027.tsx`), and two doors: `functions/api/intake/goals-2027.ts` (joinwestpeek.com,
   shared secret) and `functions/api/goals-2027.ts` (signed-in partners). Tabs `goals_2027`, `goals_2027_extras`,
-  `goals_2027_wants`, `goals_2027_needs`, `goals_2027_help_offers`, made on first use; an existing tab is never
+  `goals_2027_wants`, `goals_2027_needs`, `goals_2027_need_told`, `goals_2027_help_offers`, made on first use; an existing tab is never
   altered. (`goals_2027_offers` may exist from preview testing; it holds TEST rows only and nothing reads it.)
+- **What they need help with** is on the wall for every goal whose sender was told it would be (Scooter, 27 Dec
+  2026): the form sends `need_public`, saved as a row in `goals_2027_need_told`. A goal with no such row shows its
+  need only if it ticked introductions (what the older form promised). Every goal on the wall takes an offer of help.
 - **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.

@@ -51,7 +51,9 @@ export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: s
   const goal = goalId ? (await rows(env, GOALS_TAB)).find((r) => s(r.record.goal_id) === goalId)?.record : undefined;
   if (!goal || s(goal.wall_status) !== 'shown') return refuse(404, 'goal_not_found');
   const email = s(helper.email).toLowerCase();
-  if (s(goal.intro_opt_in) !== 'yes' || s(goal.email).toLowerCase() === email) return refuse(409, 'not_open');
+  // Every goal on the wall takes an offer (Scooter, 27 Dec 2026), except the helper's own. A partner decides
+  // whether to connect them; the goal row says whether its sender asked for introductions.
+  if (s(goal.email).toLowerCase() === email) return refuse(409, 'not_open');
   const offers = (await rows(env, OFFERS_TAB)).map((r) => r.record);
   // A retry, or the same person tapping the same goal again, is one offer.
   if (offers.some((o) => s(o.submission_id) === submissionId || (s(o.goal_id) === goalId && s(o.helper_email).toLowerCase() === email))) {
