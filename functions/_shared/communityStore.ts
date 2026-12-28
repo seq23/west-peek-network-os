@@ -5,7 +5,7 @@
  * Every decision lives in community.ts; this file only reads and writes.
  */
 
-import { appendRecord, COMMUNITY_TABS, createMissingTabs, deletePhysicalRows, readTabPhysicalRows, updateRecordByRowNumber, type RuntimeEnv, type SheetTab } from './sheets';
+import { appendRecord, batchReadPhysicalRows, COMMUNITY_TABS, createMissingTabs, deletePhysicalRows, readTabPhysicalRows, updateRecordByRowNumber, type RuntimeEnv, type SheetTab } from './sheets';
 import { answerText, dueForDeletion, s, truthy, type Answer, type Row } from './community';
 import { json } from './json';
 import { requireAuthenticatedUser, type AuthEnv } from './auth';
@@ -60,21 +60,32 @@ export function answerLines(answers: Answer[]) {
  * bottom-up in one batch per tab, so a delete never shifts the next one. Contacts are never
  * touched: "Keep the person's contact in the network list."
  */
-export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: string[]; gtIds?: string[]; intakeIds?: string[]; contactIds?: string[]; formIds?: string[]; goalIds?: string[]; offerIds?: string[] }) {
-  const responseIds = new Set(pick.responseIds || []);
-  const gtIds = new Set(pick.gtIds || []);
-  const contactIds = new Set(pick.contactIds || []);
-  const formIds = new Set(pick.formIds || []);
+type Mine = (record: Row) => boolean;
+type Pick = {
+  responseIds?: string[]; gtIds?: string[]; intakeIds?: string[]; contactIds?: string[]; formIds?: string[]; goalIds?: string[]; offerIds?: string[];
+  // A row chosen by what it says itself: the only way a row with no id (typed by hand) is ever deleted.
+  responseRow?: Mine; gtRow?: Mine; offerRow?: Mine;
+  // When given, it alone says which goal rows go; goalIds then picks only what hangs off them.
+  goalRow?: Mine;
+};
+// A blank id names no row: matched, it would take every row typed without one, other people's too.
+const named = (ids?: string[]) => new Set((ids || []).map((id) => s(id)).filter(Boolean));
+
+export async function deleteRecords(env: RuntimeEnv, pick: Pick) {
+  const responseIds = named(pick.responseIds);
+  const gtIds = named(pick.gtIds);
+  const contactIds = named(pick.contactIds);
+  const formIds = named(pick.formIds);
   const [responses, giveTake, intake] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'intake_queue')]);
-  const doomedResponses = responses.filter((r) => responseIds.has(s(r.record.response_id)));
-  const doomedGt = giveTake.filter((r) => gtIds.has(s(r.record.gt_id)));
-  const intakeIds = new Set([...doomedResponses, ...doomedGt].map((r) => s(r.record.intake_id)).filter(Boolean).concat(pick.intakeIds || []));
+  const doomedResponses = responses.filter((r) => responseIds.has(s(r.record.response_id)) || pick.responseRow?.(r.record));
+  const doomedGt = giveTake.filter((r) => gtIds.has(s(r.record.gt_id)) || pick.gtRow?.(r.record));
+  const intakeIds = new Set([...doomedResponses, ...doomedGt].map((r) => s(r.record.intake_id)).concat(pick.intakeIds || []).filter(Boolean));
   const doomedIntake = intake.filter((r) => intakeIds.has(s(r.record.intake_id)));
   if (doomedResponses.length) await deletePhysicalRows(env, 'form_responses', doomedResponses.map((r) => r.rowNumber));
   if (doomedGt.length) await deletePhysicalRows(env, 'give_take', doomedGt.map((r) => r.rowNumber));
   if (doomedIntake.length) await deletePhysicalRows(env, 'intake_queue', doomedIntake.map((r) => r.rowNumber));
   const out: Record<string, number> = { form_responses: doomedResponses.length, give_take: doomedGt.length, intake_queue: doomedIntake.length };
-  const goalIds = new Set(pick.goalIds || []);
+  const goalIds = named(pick.goalIds);
   if (goalIds.size) {
     // Keep the goal discoverable for a retry until its extras are gone.
     const extras = (await rows(env, 'goals_2027_extras')).filter((r) => goalIds.has(s(r.record.goal_id)));
@@ -84,20 +95,21 @@ export async function deleteRecords(env: RuntimeEnv, pick: { responseIds?: strin
     if (wants.length) await deletePhysicalRows(env, 'goals_2027_wants', wants.map((r) => r.rowNumber));
   }
   // An offer goes with its goal, or on its own (a helper's removal, or a TEST offer).
-  const offerIds = new Set(pick.offerIds || []);
-  if (goalIds.size || offerIds.size) {
+  const offerIds = named(pick.offerIds);
+  if (goalIds.size || offerIds.size || pick.offerRow) {
     const told = (await rows(env, 'goals_2027_need_told')).filter((r) => goalIds.has(s(r.record.goal_id)));
     if (told.length) await deletePhysicalRows(env, 'goals_2027_need_told', told.map((r) => r.rowNumber));
     const needs = (await rows(env, 'goals_2027_needs')).filter((r) => goalIds.has(s(r.record.goal_id)));
     if (needs.length) await deletePhysicalRows(env, 'goals_2027_needs', needs.map((r) => r.rowNumber));
     out.goals_2027_needs = needs.length;
-    const doomed = (await rows(env, 'goals_2027_help_offers')).filter((r) => goalIds.has(s(r.record.goal_id)) || offerIds.has(s(r.record.offer_id)));
+    const doomed = (await rows(env, 'goals_2027_help_offers')).filter((r) => goalIds.has(s(r.record.goal_id)) || offerIds.has(s(r.record.offer_id)) || pick.offerRow?.(r.record));
     if (doomed.length) await deletePhysicalRows(env, 'goals_2027_help_offers', doomed.map((r) => r.rowNumber));
     out.goals_2027_help_offers = doomed.length;
   }
   // The goal row goes last, after everything that hangs off it.
-  if (goalIds.size) {
-    const doomed = (await rows(env, 'goals_2027')).filter((r) => goalIds.has(s(r.record.goal_id)));
+  if (goalIds.size || pick.goalRow) {
+    const goalRow = pick.goalRow || ((record: Row) => goalIds.has(s(record.goal_id)));
+    const doomed = (await rows(env, 'goals_2027')).filter((r) => goalRow(r.record));
     if (doomed.length) await deletePhysicalRows(env, 'goals_2027', doomed.map((r) => r.rowNumber));
     out.goals_2027 = doomed.length;
   }
@@ -131,7 +143,13 @@ export async function runRetention(env: RuntimeEnv, options: { force?: boolean; 
   const now = options.now || new Date().toISOString();
   const [forms, responses, giveTake] = await Promise.all([rows(env, 'forms'), rows(env, 'form_responses'), rows(env, 'give_take')]);
   const due = dueForDeletion(forms.map((r) => r.record), responses.map((r) => r.record), giveTake.map((r) => r.record), now);
-  const deleted = due.responseIds.length || due.gtIds.length ? await deleteRecords(env, due) : { form_responses: 0, give_take: 0, intake_queue: 0 };
+  const formRows = forms.map((r) => r.record);
+  const deleted = due.responseIds.length || due.gtIds.length ? await deleteRecords(env, {
+    ...due,
+    // A due row typed by hand has no id: it goes by its own dates, and takes no other blank row with it.
+    responseRow: (record) => !s(record.response_id) && dueForDeletion(formRows, [record], [], now).responseIds.length > 0,
+    gtRow: (record) => !s(record.gt_id) && dueForDeletion(formRows, [], [record], now).gtIds.length > 0
+  }) : { form_responses: 0, give_take: 0, intake_queue: 0 };
   const result = { checked_at: now, checked: { forms: forms.length, form_responses: responses.length, give_take: giveTake.length }, deleted };
   lastRetention.set(key, { at: Date.now(), result });
   return result;
@@ -151,29 +169,58 @@ export async function retentionQuietly(env: RuntimeEnv) {
   }
 }
 
+const GOAL_TABS_2027: SheetTab[] = ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_need_told', 'goals_2027_help_offers'];
+
+/**
+ * Which goals to delete. `theirs` reads one row: true it says it is theirs, false it says it is not,
+ * null it does not say. A goal_id also carried by a row that says "not theirs" is shared: its side rows
+ * prove nothing, so only the rows that say "theirs" themselves go.
+ */
+function pickGoals(goals: Physical[], theirs: (record: Row) => boolean | null) {
+  const idsSaying = (answer: boolean) => new Set(goals.filter((r) => theirs(r.record) === answer).map((r) => s(r.record.goal_id)).filter(Boolean));
+  const yes = idsSaying(true);
+  const no = idsSaying(false);
+  // One id on rows that say both: only the rows that say "theirs" go, and the rest are named.
+  const shared = new Set([...yes].filter((id) => no.has(id)));
+  const own = new Set([...yes].filter((id) => !no.has(id)));
+  const goalRow: Mine = (record) => theirs(record) === true || (theirs(record) === null && own.has(s(record.goal_id)));
+  return { shared, goalIds: [...own], goalRow };
+}
+
+/** The goal rows a delete kept because nothing proves whose they are, named for a hand check. */
+async function keptForHandCheck(env: RuntimeEnv, shared: Set<string>, noOwner?: (tab: SheetTab, record: Record<string, string>) => boolean) {
+  const tabs = await batchReadPhysicalRows(env, GOAL_TABS_2027);
+  return GOAL_TABS_2027.flatMap((tab) => (tabs[tab] || [])
+    .filter((r) => Object.values(r.record).some((value) => s(value)) && (shared.has(s(r.record.goal_id)) || noOwner?.(tab, r.record)))
+    .map((r) => `${tab} row ${r.rowNumber}${s(r.record.name) ? ` (${s(r.record.name)})` : ''}`));
+}
+
 /** Every TEST entry (the end-to-end test's fake answers, asks and offers), with its intake items. */
 export async function clearTestEntries(env: RuntimeEnv) {
-  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_need_told', 'goals_2027_help_offers']);
-  const [responses, giveTake, goals, offers] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027'), rows(env, 'goals_2027_help_offers')]);
-  return deleteRecords(env, {
-    goalIds: goals.filter((r) => truthy(r.record.test)).map((r) => s(r.record.goal_id)),
-    offerIds: offers.filter((r) => truthy(r.record.test)).map((r) => s(r.record.offer_id)),
-    responseIds: responses.filter((r) => truthy(r.record.test)).map((r) => s(r.record.response_id)),
-    gtIds: giveTake.filter((r) => truthy(r.record.test)).map((r) => s(r.record.gt_id))
-  });
+  await createMissingTabs(env, GOAL_TABS_2027);
+  const goals = await rows(env, 'goals_2027');
+  const test: Mine = (record) => truthy(record.test);
+  const picked = pickGoals(goals, (record) => truthy(record.test));
+  const deleted = await deleteRecords(env, { goalIds: picked.goalIds, goalRow: picked.goalRow, offerRow: test, responseRow: test, gtRow: test });
+  return { ...deleted, kept: await keptForHandCheck(env, picked.shared) };
 }
 
 /** "When someone emails asking to be removed": every answer, ask and offer from that address. */
 export async function removePerson(env: RuntimeEnv, email: string) {
   const address = email.trim().toLowerCase();
-  await createMissingTabs(env, ['goals_2027', 'goals_2027_extras', 'goals_2027_wants', 'goals_2027_needs', 'goals_2027_need_told', 'goals_2027_help_offers']);
-  const [responses, giveTake, goals, offers] = await Promise.all([rows(env, 'form_responses'), rows(env, 'give_take'), rows(env, 'goals_2027'), rows(env, 'goals_2027_help_offers')]);
-  return deleteRecords(env, {
-    goalIds: goals.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.goal_id)),
-    offerIds: offers.filter((r) => s(r.record.helper_email).toLowerCase() === address).map((r) => s(r.record.offer_id)),
-    responseIds: responses.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.response_id)),
-    gtIds: giveTake.filter((r) => s(r.record.email).toLowerCase() === address).map((r) => s(r.record.gt_id))
+  await createMissingTabs(env, GOAL_TABS_2027);
+  const goals = await rows(env, 'goals_2027');
+  const from: Mine = (record) => s(record.email).toLowerCase() === address;
+  const picked = pickGoals(goals, (record) => (s(record.email) ? from(record) : null));
+  const deleted = await deleteRecords(env, {
+    goalIds: picked.goalIds, goalRow: picked.goalRow,
+    offerRow: (record) => s(record.helper_email).toLowerCase() === address,
+    responseRow: from, gtRow: from
   });
+  // No email, or (on a side tab) no goal_id: it cannot be told whose the row is, so it stays.
+  const noOwner = (tab: SheetTab, record: Record<string, string>) => (tab === 'goals_2027' ? !s(record.email)
+    : !s(record.goal_id) && !s(record.helper_email));
+  return { ...deleted, kept: await keptForHandCheck(env, picked.shared, noOwner) };
 }
 
 /**

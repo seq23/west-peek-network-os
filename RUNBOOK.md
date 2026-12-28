@@ -70,24 +70,39 @@ sheet app".
 - **A row typed by hand with no `goal_id`** is not counted and not on the public wall. The partners' screen lists it
   first, with **Hide from this list**; hiding adds an actions line and writes nothing into the row. The line is matched
   to the row by its email, name, goal and `created_at`, so editing one of those cells lists the row again.
-- **The app adds rows, it does not rewrite them**, for the goal tabs and for a contact who already exists: a changed
+- **The app adds rows, it does not rewrite them** (one exception: a hide also writes one cell, below), for the goal
+  tabs and for a contact who already exists: a changed
   answer (`goals_2027_extras`, `goals_2027_wants`, `goals_2027_needs`) or a changed contact is a newer row with the
   same `goal_id` or `contact_id`, and the newest by `updated_at` is the one read. So one person can have several rows.
-  To change a value by hand, edit that newest row. Deletes still remove rows by row number (Remove a person, Clear TEST
+  A newer contact row with a changed email still speaks for the person, and a guest using the old address is
+  added to it without changing the email back. Deletes still remove rows by row number (Remove a person, Clear TEST
   entries, retention): run those while nobody else is sorting or deleting rows in the sheet.
-- **Hide and put back add a line, they never rewrite the goal (28 Dec 2026):** each press appends one row to
-  `goals_2027_actions` (`goal_id`, `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins,
-  so rows moving or a sorted tab change nothing. A tie, an action other than `shown`, or a hidden line with no
-  readable time reads as hidden. A goal with no line keeps what its own `wall_status` cell says (hides made before
-  the tab existed still count). Once a goal has a line, typing in its `wall_status` cell changes nothing: press the
-  button, or add a line.
+- **Deletes take only rows proven to be that person's** (or marked test, for Clear TEST): their email on the row, or
+  the `goal_id` of a goal that carries it. A blank id never matches anything. Goal rows with no email, side-tab rows
+  with no `goal_id`, and rows sharing a `goal_id` with someone else are kept and named on screen for a hand check.
+- **Contacts are kept by those deletes.** To erase a person completely, also delete by hand every `contacts` row that
+  has their `contact_id` (there can be several, and an older one may carry an older email).
+- **Hide and put back add a line (28 Dec 2026):** each press appends one row to `goals_2027_actions` (`goal_id`,
+  `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins, so rows moving or a sorted tab
+  change nothing. A tie, an action other than `shown`, or a hidden line with no readable time reads as hidden. A goal
+  with no line keeps what its own `wall_status` cell says.
+- **A hide also writes `hidden` into that goal's `wall_status` cell**, before the line, so a goal stays off the wall
+  even if the actions tab is emptied or its lines are lost. It is the only cell the app writes on a goal row, and only
+  ever `hidden`: if rows move in the middle of a press it can hide another goal, never show one, and the press says it
+  could not be confirmed (check the list, and put back any goal hidden by mistake). A put back adds a line only, so the
+  cell goes on saying `hidden` and the line outranks it: typing in the cell of a goal that has a line changes nothing,
+  press the button. If the lines are lost, a goal that had been put back is hidden again until someone presses put back.
+- **Hides made before this version have no cell.** Once, after this version is live, type `hidden` in the `wall_status`
+  cell of each goal whose newest line is `hidden` (or put it back and take it off again).
 - **`goals_2027_actions` is added by hand, once:** row 1 is `action_id, goal_id, offer_id, action, at, by,
   proof_run_id, proof_test_id, proof_fixture, proof_status, proof_created_at, proof_expires_at, proof_cleaned_at,
   proof_cleanup_run_id`. No page load creates it (an admin sheet maintenance run would). While it is missing or its
   header is wrong, the public wall and the partner list say they cannot be read, hide, put back and offers are
-  refused, and new goals are still saved. **Never delete or clear rows in it:** a deleted line undoes that hide.
-- **Before rolling the app back** to a version from before this tab: it does not read the lines, so every hide made
-  since would show again. Type `hidden` in the `wall_status` cell of each goal whose newest line is `hidden`.
+  refused, and new goals are still saved. **Never delete or clear rows in it:** the lines are the record of every put
+  back and Matched mark, and of who pressed what.
+- **Before rolling the app back** to a version from before this tab: it reads only the `wall_status` cells. Hides
+  made by this version are already in them. Clear that cell (or type `shown`) on each goal whose newest line is
+  `shown`, or it will be off the wall under the old version.
 - **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.

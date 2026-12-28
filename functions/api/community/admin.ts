@@ -36,12 +36,16 @@ export async function onRequestPost({ request, env }: Ctx) {
     await prepare(env);
     const action = s(body.action);
     if (action === 'retention') return json({ ok: true, result: await runRetention(env, { force: true }) });
-    if (action === 'clear_test') return json({ ok: true, deleted: await clearTestEntries(env) });
+    if (action === 'clear_test') {
+      const { kept, ...deleted } = await clearTestEntries(env);
+      return json({ ok: true, deleted, kept });
+    }
     if (action === 'remove_person') {
       const email = s(body.email).toLowerCase();
       if (!isEmail(email)) return json({ ok: false, error: 'Enter the email address to remove.' }, { status: 400 });
       if (s(body.confirm).toLowerCase() !== email) return json({ ok: false, error: 'Type the same address again to confirm.' }, { status: 400 });
-      return json({ ok: true, deleted: await removePerson(env, email), by: user.email });
+      const { kept, ...deleted } = await removePerson(env, email);
+      return json({ ok: true, deleted, kept, by: user.email });
     }
     return json({ ok: false, error: 'Unknown action.' }, { status: 400 });
   } catch (error) {

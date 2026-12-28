@@ -41,4 +41,4 @@ export const listGiveTake = () => call<{ asks: Ask[]; reviewers: string[]; me: s
 export const reviewAsk = (body: Record<string, unknown>) => post<{ status: string }>('/api/give-take/review', body);
 export const giveTakeExportUrl = (kind: 'ask' | 'offer' | 'all') => `/api/give-take/export?kind=${kind}`;
 export const communityAccess = () => call<{ sign_ins: string[]; sheet_shared_with: Array<{ type: string; role: string; who: string }> | null; sheet_sharing_error?: string }>('/api/community/admin');
-export const communityAdmin = (body: Record<string, unknown>) => post<{ result?: Retention; deleted?: { form_responses: number; give_take: number; intake_queue: number } }>('/api/community/admin', body);
+export const communityAdmin = (body: Record<string, unknown>) => post<{ result?: Retention; deleted?: { form_responses: number; give_take: number; intake_queue: number }; kept?: string[] }>('/api/community/admin', body);

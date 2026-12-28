@@ -8,9 +8,9 @@
  * The public wall only ever gets the goal, the role and the city, never a name, an email or a record.
  */
 import { s, truthy, latestById } from './community';
-import { append, rows, type CommunityEnv, type Physical } from './communityStore';
+import { append, type CommunityEnv, type Physical } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
-import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
+import { batchReadPhysicalRows, createMissingTabs, updateCell, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -304,19 +304,31 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
 }
 
 /**
- * Put a goal on the wall or take it off: one line added to the actions tab, and no goal row written.
- * 'changed' only when a fresh read of the lines says so. A failure before the line is added throws
- * (nothing changed); after that it is 'unconfirmed'.
+ * Put a goal on the wall or take it off: one line added to the actions tab. A hide is also written into that
+ * goal's own wall_status cell, first, so an emptied actions tab still hides it. Only ever 'hidden', and only
+ * that cell: if rows move in between, the write can hide another goal, never show one.
+ * 'changed' only when a fresh read says so. A failure before any write throws (nothing changed); after that
+ * it is 'unconfirmed'.
  */
 export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden', by: string): Promise<'changed' | 'gone' | 'unconfirmed'> {
   await prepareGoals(env);
-  const goals = goalId ? (await rows(env, GOALS_TAB)).map((r) => r.record) : [];
-  if (!goals.some((r) => s(r.goal_id) === goalId) && !(await typedGoals(goals, [])).some((r) => r.goal_id === goalId)) return 'gone';
-  const lines = async () => (await rows(env, ACTIONS_TAB)).map((r) => r.record);
-  const at = lineAfter((await lines()).filter((l) => s(l.goal_id) === goalId && !s(l.offer_id)));
+  // One read for the goals and their lines, and one more to check: partners share the guests' 60 a minute.
+  const read = async () => {
+    const tabs = await batchReadPhysicalRows(env, [GOALS_TAB, ACTIONS_TAB]);
+    const rows = tabs[GOALS_TAB].filter((r) => goalId && s(r.record.goal_id) === goalId);
+    return { rows, sheet: tabs[GOALS_TAB].map((r) => r.record), lines: tabs[ACTIONS_TAB].map((r) => r.record) };
+  };
+  const before = await read();
+  if (!before.rows.length && !(await typedGoals(before.sheet, [])).some((r) => r.goal_id === goalId)) return 'gone';
+  const at = lineAfter(before.lines.filter((l) => s(l.goal_id) === goalId && !s(l.offer_id)));
   try {
+    if (status === 'hidden') {
+      for (const row of before.rows) if (s(row.record.wall_status) !== 'hidden') await updateCell(env, GOALS_TAB, row.rowNumber, 'wall_status', 'hidden');
+    }
     await append(env, ACTIONS_TAB, { action_id: `act_${crypto.randomUUID()}`, goal_id: goalId, action: status, at, by });
-    if (wallActions(await lines()).get(goalId) === status) return 'changed';
+    const after = await read();
+    const marked = status === 'shown' || after.rows.every((r) => s(r.record.wall_status) === 'hidden');
+    if (marked && wallActions(after.lines).get(goalId) === status) return 'changed';
   } catch (error) {
     console.error('wall status', JSON.stringify({ goalId, detail: String(error).slice(0, 300) }));
   }

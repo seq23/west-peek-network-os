@@ -5,7 +5,8 @@
  *   POST { goal_id, wall_status: "shown" | "hidden" }   put a goal on the public wall or take it off
  */
 import { s, truthy } from '../_shared/community';
-import { json, operator, rows, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
+import { json, operator, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
+import { batchReadPhysicalRows } from '../_shared/sheets';
 import { labels, offerForPartner, OFFERS_TAB, setMatched, WANTS } from '../_shared/goalOffers';
 import { ACTIONS_TAB, byGoal, GOAL_EXTRAS_TAB, GOALS_TAB, NEEDS_TAB, onePerGoal, prepareGoals, setWallStatus, typedGoals, WANTS_TAB, wallLabel, withMarks } from '../_shared/goals';
 
@@ -14,15 +15,18 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   if (user instanceof Response) return user;
   try {
     await prepareGoals(env);
-    const extras = byGoal((await rows(env, GOAL_EXTRAS_TAB)).map((r) => r.record));
-    const answers = byGoal((await rows(env, WANTS_TAB)).map((r) => r.record));
-    const needs = byGoal((await rows(env, NEEDS_TAB)).map((r) => r.record));
-    const actions = (await rows(env, ACTIONS_TAB)).map((r) => r.record);
-    const offers = withMarks((await rows(env, OFFERS_TAB)).map((r) => r.record), actions);
-    const sheet = (await rows(env, GOALS_TAB)).map((r) => r.record);
-    const records = onePerGoal(sheet, actions);
-    const byId = new Map(records.map((r) => [s(r.goal_id), r]));
-    const goals = records.map((record) => {
+    // One read for all six: every press on this page reloads the list, out of the guests' 60 reads a minute.
+    const tabs = await batchReadPhysicalRows(env, [GOAL_EXTRAS_TAB, WANTS_TAB, NEEDS_TAB, ACTIONS_TAB, OFFERS_TAB, GOALS_TAB]);
+    const records = (tab: keyof typeof tabs) => tabs[tab].map((r) => r.record);
+    const extras = byGoal(records(GOAL_EXTRAS_TAB));
+    const answers = byGoal(records(WANTS_TAB));
+    const needs = byGoal(records(NEEDS_TAB));
+    const actions = records(ACTIONS_TAB);
+    const offers = withMarks(records(OFFERS_TAB), actions);
+    const sheet = records(GOALS_TAB);
+    const listed = onePerGoal(sheet, actions);
+    const byId = new Map(listed.map((r) => [s(r.goal_id), r]));
+    const goals = listed.map((record) => {
       const id = s(record.goal_id);
       const { offer_help = '', work = '', linkedin = '', instagram = '', website = '' } = extras.get(id) || {};
       const { wants = '', ways = '', next_step = '', pain_point = '', industry = '' } = answers.get(id) || {};
@@ -45,7 +49,9 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
   try {
     if (body?.offer_id !== undefined) {
       if (typeof body.matched !== 'boolean') return json({ ok: false, error: 'Nothing was changed.' }, { status: 400 });
-      if (!await setMatched(env, user.email, s(body.offer_id), body.matched)) return json({ ok: false, error: 'That offer is no longer there. Reload the list.' }, { status: 404 });
+      const marked = await setMatched(env, user.email, s(body.offer_id), body.matched);
+      if (marked === 'gone') return json({ ok: false, error: 'That offer is no longer there. Reload the list.' }, { status: 404 });
+      if (marked === 'unconfirmed') return json({ ok: false, error: 'That mark could not be confirmed. Check this offer in the list and try again.', error_code: 'MATCH_UNCONFIRMED' }, { status: 409 });
       return json({ ok: true, message: body.matched ? 'Marked Matched. Their card on the wall says so.' : 'Matched mark removed.' });
     }
     const status = s(body?.wall_status);

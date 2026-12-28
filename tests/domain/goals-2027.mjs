@@ -632,8 +632,37 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(world.google.state.tabs.goals_2027.at(-1).every((cell) => !cell), 'and the blank row is left as it was');
 }
 
-// Hide and put-back add a line to their own tab and write no goal row, so rows that move (Remove a person,
-// Clear test entries, a hand delete or sort) cannot put a hide on the wrong goal (review, 28 Dec 2026).
+// A contact is many rows. If a partner changes someone's email, their next goal must still save, on the
+// newest row, with the newer email kept (review, 28 Dec 2026).
+{
+  const tab = () => world.google.state.tabs.contacts;
+  const change = (email, over) => {
+    const from = rowsOf('contacts').filter((r) => r.email === email).at(-1);
+    tab().push(HEAD.contacts.map((h) => ({ ...from, updated_at: '2027-01-02T00:00:00.000Z', ...over })[h] || ''));
+  };
+  world = freshWorld();
+  await submit({ submission_id: 'g_1', email: 'moved@example.com', goal: 'Run a race' });
+  change('moved@example.com', { email: 'new-address@example.com', tags: 'Archived' });
+  const res = await submit({ submission_id: 'g_2', email: 'moved@example.com', goal: 'Learn to swim' });
+  eq([res.status, res.data.ok, res.data.result], [200, true, 'updated'], 'the goal saves');
+  ok(rowsOf('goals_2027').some((r) => r.goal === 'Learn to swim'), 'and its row is there');
+  const last = rowsOf('contacts').at(-1);
+  eq([last.email, last.tags.includes('Archived')], ['new-address@example.com', true], 'the newer email is kept and they stay archived');
+
+  // Someone who holds the address now comes before someone who only held it once.
+  world = freshWorld();
+  await submit({ submission_id: 'g_1', email: 'desk@example.com', goal: 'Run a race' });
+  const [first] = rowsOf('contacts').filter((r) => r.email === 'desk@example.com');
+  change('desk@example.com', { email: 'gone@example.com' });
+  tab().push(HEAD.contacts.map((h) => ({ contact_id: 'contact_now', email: 'desk@example.com', full_name: 'Holds It Now', created_at: '2027-01-01T00:00:00.000Z', updated_at: '2027-01-01T00:00:00.000Z' })[h] || ''));
+  await submit({ submission_id: 'g_3', email: 'desk@example.com', goal: 'Read more' });
+  const added = rowsOf('contacts').at(-1);
+  ok(added.contact_id === 'contact_now' && added.contact_id !== first.contact_id, 'the goal goes on the person who has the address');
+}
+
+// Hide and put-back add a line to their own tab, so rows that move (Remove a person, Clear test entries, a
+// hand delete or sort) cannot put a hide on the wrong goal. A hide also marks that goal's one wall_status
+// cell, so an emptied actions tab still hides it (review, 28 Dec 2026).
 {
   const three = async () => {
     world = freshWorld();
@@ -664,8 +693,12 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const sent = await writes(async () => {
     eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'hide');
   });
-  eq([sent.length, sent[0].includes('values/goals_2027_actions!A:ZZ:append')], [1, true], 'the one write is a line added to the actions tab');
-  eq(JSON.stringify(tab('goals_2027')), goalsBefore, 'no goal row is written');
+  const column = HEAD.goals_2027.indexOf('wall_status');
+  const cell = `${String.fromCharCode(65 + column)}3`;
+  eq([sent.length, sent[0].includes(`values/goals_2027!${cell}:${cell}?`), sent[0].endsWith('{"values":[["hidden"]]}'), sent[1].includes('values/goals_2027_actions!A:ZZ:append')], [2, true, true, true], 'two writes: the one cell, then a line');
+  const expected = JSON.parse(goalsBefore);
+  expected[2][column] = 'hidden';
+  eq(tab('goals_2027'), expected, 'and no other cell of any goal row changes');
   const [first] = rowsOf('goals_2027_actions');
   eq([first.goal_id, first.action, first.by, Number.isNaN(Date.parse(first.at))], [idOf('Learn to swim'), 'hidden', 'partner@example.com', false], 'goal, action, partner and time');
   eq(await onWall(), ['Open a studio', 'Run a race'], 'off the public wall');
@@ -679,7 +712,10 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   // Rows move under the lines: each still names its goal.
   tab('goals_2027').splice(1, 1);
   eq(await onWall(), ['Open a studio'], 'a row removed above changes nothing about who is hidden');
-  eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back');
+  const back = await writes(async () => {
+    eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back');
+  });
+  eq([back.length, back[0].includes('values/goals_2027_actions!A:ZZ:append')], [1, true], 'a put-back writes the line only');
   eq(await onWall(), ['Learn to swim', 'Open a studio'], 'on the wall again');
   const taken = await helpSwim('offer_shown');
   ok(taken.status !== 404, 'and once put back it is found again');
@@ -729,7 +765,7 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
     eq([seen.status, seen.data.ok, seen.text.includes('Learn to swim'), seen.text.includes('Run a race')], [503, false, false, false], `${label}: the wall says it cannot be read`);
     eq((await op('GET', '/api/goals-2027')).status, 503, `${label}: so does the partner list`);
     eq((await set(hide, 'shown')).status, 503, `${label}: a put-back is refused`);
-    const offer = await call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'o_1', goal_id: idOf('Open a studio'), ref: 'low_1', email: 'low_1@example.com' });
+    const offer = await call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'o_1', goal_id: idOf('Run a race'), ref: 'low_1', email: 'low_1@example.com' });
     eq(offer.status, 503, `${label}: an offer is not taken on a goal that may be hidden`);
     // A crowd can still send goals, and nobody is told theirs is showing.
     const fresh = await submit({ submission_id: 'new_1', email: 'new@example.com', goal: 'Read more' });
@@ -755,6 +791,141 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a failed write is not reported as done');
   eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
   eq((await set('goal_nope', 'hidden')).status, 404, 'an unknown goal is not found');
+}
+
+// An actions tab emptied below a good header, and a press that half fails (review, 28 Dec 2026).
+{
+  const tab = (name) => world.google.state.tabs[name];
+  const fill = async () => {
+    world = freshWorld();
+    for (const [id, goal] of [['top_1', 'Run a race'], ['mid_1', 'Learn to swim'], ['low_1', 'Open a studio']]) await submit({ submission_id: id, email: `${id}@example.com`, goal });
+  };
+  const idOf = (goal) => rowsOf('goals_2027').find((r) => r.goal === goal).goal_id;
+  const set = (goal, wall_status) => op('POST', '/api/goals-2027', { goal_id: idOf(goal), wall_status });
+  const onWall = async () => (await wall()).data.goals.map((g) => g.goal).sort();
+  const listed = async () => Object.fromEntries((await op('GET', '/api/goals-2027')).data.goals.map((g) => [g.goal, g.wall_status]));
+  const wipe = () => tab('goals_2027_actions').splice(1);
+  const column = HEAD.goals_2027.indexOf('wall_status');
+
+  await fill();
+  await set('Learn to swim', 'hidden');
+  wipe();
+  eq(await onWall(), ['Open a studio', 'Run a race'], 'an emptied actions tab keeps the hidden goal off');
+  eq((await wall()).data.count, 2, 'and uncounted');
+  eq(await listed(), { 'Run a race': 'shown', 'Learn to swim': 'hidden', 'Open a studio': 'shown' }, 'and partners still see it as hidden');
+  eq((await set('Learn to swim', 'shown')).status, 200, 'it can still be put back');
+  eq((await onWall()).length, 3, 'and shows');
+  wipe();
+  eq((await onWall()).length, 2, 'emptied again, a put-back goal falls back to hidden, the safe side');
+
+  // Two saves of one submission leave two rows: both are marked.
+  await fill();
+  tab('goals_2027').push([...tab('goals_2027')[2]]);
+  eq((await set('Learn to swim', 'hidden')).status, 200, 'hide a doubled goal');
+  eq(tab('goals_2027').filter((r) => r[column] === 'hidden').length, 2, 'both its rows are marked');
+
+  // The cell write fails: not done, no line, and the button is still there to press again.
+  await fill();
+  world.google.state.failWrites.push(500);
+  let res = await set('Learn to swim', 'hidden');
+  eq([res.status, res.data.error_code, rowsOf('goals_2027_actions').length], [409, 'WALL_UNCONFIRMED', 0], 'unconfirmed, nothing added');
+  eq((await listed())['Learn to swim'], 'shown', 'the list still offers to take it off');
+  eq((await set('Learn to swim', 'hidden')).status, 200, 'pressing again works');
+
+  // The cell is written and the line fails: hidden anyway, and not reported as done.
+  await fill();
+  world.google.state.failWrites.push(0, 500);
+  res = await set('Learn to swim', 'hidden');
+  eq([res.status, res.data.error_code, rowsOf('goals_2027_actions').length], [409, 'WALL_UNCONFIRMED', 0], 'the line failed');
+  eq(await onWall(), ['Open a studio', 'Run a race'], 'the cell alone hides it');
+
+  // A row above is deleted between the read and the cell write: another goal may be hidden, none shown.
+  await fill();
+  const real = world.google.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    if (init.method === 'PUT') tab('goals_2027').splice(1, 1);
+    return real(input, init);
+  };
+  res = await set('Learn to swim', 'hidden');
+  globalThis.fetch = real;
+  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'the cell landed elsewhere, so it is not reported as done');
+  eq(await onWall(), [], 'the goal is hidden by its line and the neighbour by the stray cell');
+  wipe();
+  ok((await onWall()).length <= 1, 'and nothing hidden by a press is lost but the one whose row moved');
+
+  // Partners' presses come out of the same 60 reads a minute as the guests' goals.
+  await fill();
+  await listed();
+  const reads = async (run) => {
+    const from = world.google.state.calls.length;
+    await run();
+    return world.google.state.calls.slice(from).filter((c) => c.startsWith('GET /v4/spreadsheets/')).length;
+  };
+  eq(await reads(() => listed()), 1, 'the list is one read');
+  eq(await reads(() => set('Learn to swim', 'hidden')), 2, 'a press is two: the look and the check');
+  await call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'o_1', goal_id: idOf('Run a race'), ref: 'low_1', email: 'low_1@example.com' });
+  const offerId = rowsOf('goals_2027_help_offers')[0].offer_id;
+  const mark = () => op('POST', '/api/goals-2027', { offer_id: offerId, matched: true });
+  eq(await reads(async () => eq((await mark()).status, 200, 'mark it matched')), 1, 'a Matched press is one read');
+
+  // Mark Matched with the actions tab broken: refused, nothing written, and no tab made.
+  for (const [broken, label] of [[() => { delete world.google.state.tabs.goals_2027_actions; }, 'missing'], [() => { tab('goals_2027_actions')[0] = ['something', 'else']; }, 'header changed']]) {
+    broken();
+    const before = JSON.stringify([tab('goals_2027_actions'), tab('goals_2027_help_offers')]);
+    res = await op('POST', '/api/goals-2027', { offer_id: offerId, matched: false });
+    eq([res.status, res.data.ok], [503, false], `${label}: the mark is refused`);
+    eq(JSON.stringify([tab('goals_2027_actions'), tab('goals_2027_help_offers')]), before, `${label}: nothing is written`);
+    tab('goals_2027_actions') || (world.google.state.tabs.goals_2027_actions = [HEAD.goals_2027_actions]);
+    tab('goals_2027_actions')[0] = HEAD.goals_2027_actions;
+  }
+
+  // The line's write fails, or its answer is lost: never "Nothing was changed".
+  world.google.state.failWrites.push(500);
+  res = await mark();
+  eq([res.status, res.data.error_code], [409, 'MATCH_UNCONFIRMED'], 'unconfirmed');
+  eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
+}
+
+// "Delete their answers" and "Clear TEST entries" delete only rows the sheet shows to be theirs. Rows typed
+// by hand have no goal_id, so one blank id must never stand for them all (review, 28 Dec 2026).
+{
+  const tab = (name) => world.google.state.tabs[name];
+  const put = (name, over) => tab(name).push(HEAD[name].map((h) => over[h] || ''));
+  const has = (name) => rowsOf(name).map((r) => r.name || r.industry || r.work || r.helper_email || r.goal).sort();
+  const admin = (body) => op('POST', '/api/community/admin', body);
+  const typed = async () => {
+    world = freshWorld();
+    await submit({ submission_id: 'app_1', email: 'leaver@example.com', name: 'App Leaver', goal: 'Run a race' });
+    put('goals_2027', { name: 'Typed Leaver', email: 'leaver@example.com', goal: 'Typed by hand, theirs' });
+    put('goals_2027', { name: 'Typed Other', email: 'other@example.com', goal: 'Typed by hand, another person' });
+    put('goals_2027', { name: 'Typed Nobody', goal: 'Typed by hand, no email' });
+    put('goals_2027_extras', { work: 'A note with no goal id' });
+  };
+
+  await typed();
+  let res = await admin({ action: 'remove_person', email: 'leaver@example.com', confirm: 'leaver@example.com' });
+  eq(res.status, 200, 'remove person answers');
+  eq(has('goals_2027'), ['Typed Nobody', 'Typed Other'], 'their rows go, another person and the unnamed row stay');
+  eq(has('goals_2027_extras'), ['A note with no goal id'], 'and a side row with no goal id stays');
+  eq(res.data.kept, ['goals_2027 row 3 (Typed Nobody)', 'goals_2027_extras row 2'], 'the rows that cannot be told apart are named');
+
+  await typed();
+  put('goals_2027', { name: 'Typed Test', goal: 'Typed by hand, a test', test: 'true' });
+  res = await admin({ action: 'clear_test' });
+  eq(res.status, 200, 'clear TEST answers');
+  eq(has('goals_2027'), ['App Leaver', 'Typed Leaver', 'Typed Nobody', 'Typed Other'], 'only the row marked test goes');
+  eq(has('goals_2027_extras'), ['A note with no goal id'], 'and no side row without an id');
+  eq(res.data.kept, [], 'nothing to check by hand');
+
+  // One goal_id on two people's rows (a row copied in the sheet): each keeps what is not proven theirs.
+  await typed();
+  put('goals_2027', { goal_id: 'goal_shared', name: 'Shared Leaver', email: 'leaver@example.com', goal: 'One' });
+  put('goals_2027', { goal_id: 'goal_shared', name: 'Shared Other', email: 'other@example.com', goal: 'Two' });
+  put('goals_2027_extras', { goal_id: 'goal_shared', work: 'Whose note' });
+  res = await admin({ action: 'remove_person', email: 'leaver@example.com', confirm: 'leaver@example.com' });
+  eq(has('goals_2027'), ['Shared Other', 'Typed Nobody', 'Typed Other'], 'the other person on the same id stays');
+  eq(has('goals_2027_extras'), ['A note with no goal id', 'Whose note'], 'and the shared note stays');
+  ok(res.data.kept.some((k) => k.includes('Shared Other')) && res.data.kept.includes('goals_2027_extras row 3'), 'both are named for a hand check');
 }
 
 // A goal typed into the sheet with no goal_id is never public, and a partner can see it and hide it.

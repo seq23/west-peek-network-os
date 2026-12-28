@@ -19,14 +19,17 @@ type ContactRow = { rowNumber: number; record: Record<string, string> };
 /**
  * The row that speaks for the contact this email already owns. A contact is many rows, one per
  * change, so the email finds WHO and the newest row of that contact_id says how they stand now
- * (an archived person stays archived).
+ * (an archived person stays archived). That newest row may carry another email (changed since): it
+ * still speaks, and its email is kept. A contact who holds the address now comes before one who
+ * only held it once.
  */
 function contactNow(rows: ContactRow[], email: string, proof: ProofContext): ContactRow | undefined {
-  const match = findExistingContact(rows, email, proof);
-  const id = match?.record.contact_id;
-  if (!id) return match;
-  const [latest] = latestById(rows.filter((row) => row.record.contact_id === id).map((row) => row.record), 'contact_id');
-  return rows.find((row) => row.record === latest);
+  const has = (record: Record<string, string>) => Boolean(findExistingContact([{ rowNumber: 0, record }], email, proof));
+  const held = rows.filter((row) => has(row.record));
+  const ids = new Set(held.map((row) => row.record.contact_id).filter(Boolean));
+  const newest = latestById(rows.filter((row) => ids.has(row.record.contact_id)).map((row) => row.record), 'contact_id');
+  const now = newest.find(has) || newest.find((record) => record.contact_id === held[0].record.contact_id);
+  return rows.find((row) => row.record === now) || held[0];
 }
 
 /** The contact this email already owns, read from six columns rather than the whole tab. */
@@ -55,8 +58,9 @@ export async function upsertSiteFormContact(
   if (match) {
     const record = options.contacts ? match.record : await readRowRecord(env, 'contacts', match.rowNumber);
     // The row moved between the two reads (a row deleted above it): refuse rather than copy
-    // someone else's contact; the caller answers 503 and the site alarms sheet_failed.
-    if (!record || String(record.email || '').trim().toLowerCase() !== email || String(record.contact_id || '') !== String(match.record.contact_id || '')) throw new Error('SHEETS_READBACK_STALE:contacts:row_moved');
+    // someone else's contact; the caller answers 503 and the site alarms sheet_failed. Compared with
+    // the row that was chosen, never with the submitted email: the chosen row may carry a newer one.
+    if (!record || CONTACT_MATCH_COLUMNS.some((column) => String(record[column] || '') !== String(match.record[column] || ''))) throw new Error('SHEETS_READBACK_STALE:contacts:row_moved');
     const tags = String(record.tags || '').split(',').map((tag) => tag.trim());
     if (options.onlyUpdateTagged && !tags.includes(options.onlyUpdateTagged)) {
       return { result: 'unchanged' as const, contact_id: String(record.contact_id || ''), row_number: match.rowNumber };

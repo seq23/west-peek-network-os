@@ -249,4 +249,21 @@ for (const [label, opts, env] of [['token', { tokenDown: true }, { ...ENV, GOOGL
   ok(!sheet.log.some((c) => c.kind === 'update'), 'no update was written');
 }
 
+// 8b. The matched row is gone by the second read (the tab got shorter): refused too, and the retry saves.
+{
+  const sheet = fakeSheets({ contacts: [{ contact_id: 'c_a', email: 'a@example.test' }, { contact_id: 'c_known', email: 'founder@example.test', tags: 'Existing' }] });
+  const base = sheet.fetchStub;
+  let removed = false;
+  sheet.fetchStub = async (input, init) => {
+    const res = await base(input, init);
+    if (!removed && String(input).includes('values:batchGet') && String(input).includes('contacts')) { sheet.tabs.contacts.splice(1, 1); removed = true; }
+    return res;
+  };
+  const refused = await post(sheet);
+  equal(refused.status, 503, 'a row that is no longer there is refused');
+  equal(sheet.recordsOf('contacts').length, 1, 'and nothing was written');
+  equal((await post(sheet)).body.contact_id, 'c_known', 'the retry saves on the same person');
+  ok(sheet.recordsOf('contacts').at(-1).tags.includes('Existing'), 'with their tags');
+}
+
 console.log(`site-form door PASS — ${checks} checks`);
