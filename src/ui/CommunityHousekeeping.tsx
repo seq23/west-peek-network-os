@@ -22,7 +22,7 @@ export function CommunityHousekeeping({ retention, onChanged }: { retention: Ret
       const result = await communityAdmin({ action, ...body });
       const message = done(result);
       setStatus(message); onChanged(message);
-    } catch (error) { setStatus(error instanceof Error ? error.message : 'That did not work. Nothing was changed.'); }
+    } catch (error) { setStatus(error instanceof Error ? error.message : 'That could not be confirmed. Refresh and check.'); }
     finally { setBusy(''); }
   }
   const counted = (d?: { form_responses: number; give_take: number; intake_queue: number; goals_2027?: number }) => d ? `${d.form_responses} answer(s), ${d.give_take} ask(s)/offer(s), ${d.goals_2027 || 0} 2027 goal(s) and ${d.intake_queue} review-queue item(s)` : 'nothing';

@@ -5,7 +5,7 @@
  *   POST { goal_id, wall_status: "shown" | "hidden" }   put a goal on the public wall or take it off
  */
 import { s, truthy } from '../_shared/community';
-import { json, operator, storeUnavailable, type CommunityEnv } from '../_shared/communityStore';
+import { json, operator, storeUnavailable, tracked, type CommunityEnv } from '../_shared/communityStore';
 import { batchReadPhysicalRows } from '../_shared/sheets';
 import { labels, offerForPartner, OFFERS_TAB, setMatched, WANTS } from '../_shared/goalOffers';
 import { ACTIONS_TAB, byGoal, GOAL_EXTRAS_TAB, GOALS_TAB, NEEDS_TAB, onePerGoal, prepareGoals, setWallStatus, typedGoals, WANTS_TAB, wallLabel, withMarks } from '../_shared/goals';
@@ -41,9 +41,10 @@ export async function onRequestGet({ request, env }: { request: Request; env: Co
   }
 }
 
-export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
-  const user = await operator(request, env);
+export async function onRequestPost({ request, env: bound }: { request: Request; env: CommunityEnv }) {
+  const user = await operator(request, bound);
   if (user instanceof Response) return user;
+  const env = tracked(bound);
   let body: Record<string, unknown>;
   try { body = await request.json() as Record<string, unknown>; } catch { return json({ ok: false, error: 'Nothing was changed.' }, { status: 400 }); }
   try {
@@ -61,7 +62,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     if (done === 'unconfirmed') return json({ ok: false, error: 'That change could not be confirmed. Check this goal in the list and try again.', error_code: 'WALL_UNCONFIRMED' }, { status: 409 });
     return json({ ok: true, wall_status: status });
   } catch (error) {
-    return storeUnavailable(error);
+    return storeUnavailable(error, env);
   }
 }
 

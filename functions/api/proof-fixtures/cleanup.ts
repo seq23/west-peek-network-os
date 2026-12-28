@@ -1,6 +1,7 @@
 import { requireAuthenticatedUser, type AuthEnv } from '../../_shared/auth';
 import { json, readJson } from '../../_shared/json';
-import { deletePhysicalRows, ensureMinimumPhysicalRows, readTabPhysicalRows, sheetsUnavailable, type RuntimeEnv, type SheetTab } from '../../_shared/sheets';
+import { deleteChosenRows, ensureMinimumPhysicalRows, readTabPhysicalRows, SheetsChangeError, sheetsUnavailable, type PhysicalRow, type RuntimeEnv, type SheetTab } from '../../_shared/sheets';
+import { storeUnavailable, tracked } from '../../_shared/communityStore';
 
 type Context = { request: Request; env: RuntimeEnv & AuthEnv };
 type ExpectedFixture = { record_id?: string; proof_run_id?: string; proof_test_id?: string };
@@ -30,7 +31,8 @@ const ID_KEYS: Partial<Record<SheetTab, string>> = {
   provider_replay_guard: 'replay_id'
 };
 
-export async function onRequestPost({ request, env }: Context) {
+export async function onRequestPost({ request, env: bound }: Context) {
+  const env = tracked(bound);
   try {
     await requireAuthenticatedUser(request, env);
     const body = await readJson<Body>(request);
@@ -94,14 +96,15 @@ export async function onRequestPost({ request, env }: Context) {
 
       const selectedIds = new Set(proposed.map((item) => item.record_id));
       const beforeUnrelated = physicalRows.map(({ record }) => String(record[idKey] || '').trim()).filter((id) => id && !selectedIds.has(id)).sort();
-      const deleted = await deletePhysicalRows(env, tab, proposed.map((item) => item.row_number));
+      const wanted = new Set(proposed.map((item) => `${item.record_id}\u0000${item.row_fingerprint}`));
+      const deleted = await deleteConfirmed(env, tab, proposed.length, (record) => wanted.has(`${String(record[idKey] || '').trim()}\u0000${fingerprintRecord(record)}`) && tier4MarkerFields(record).length > 0);
       const capacity = await ensureMinimumPhysicalRows(env, tab, MINIMUM_GRID_ROWS);
       const readback = await readTabPhysicalRows(env, tab);
       const remainingMarked = readback.filter(({ record }) => tier4MarkerFields(record).length > 0);
       const afterUnrelated = readback.map(({ record }) => String(record[idKey] || '').trim()).filter((id) => id && !selectedIds.has(id)).sort();
 
       if (remainingMarked.length) return json({ ok: false, error_code: 'CLEANUP_PARTIAL', error: 'Tier 4 marker cleanup left marked rows behind.', remaining: remainingMarked }, { status: 500 });
-      if (JSON.stringify(beforeUnrelated) !== JSON.stringify(afterUnrelated)) {
+      if (missingFrom(beforeUnrelated, afterUnrelated)) {
         return json({ ok: false, error_code: 'CLEANUP_UNRELATED_ROW_CHANGED', error: 'Cleanup changed unrelated rows; operation is unsafe.' }, { status: 500 });
       }
 
@@ -110,7 +113,7 @@ export async function onRequestPost({ request, env }: Context) {
         mode: 'execute',
         scope,
         tab,
-        deleted: deleted.deleted,
+        deleted,
         deleted_marked_rows: actual,
         remaining: 0,
         unrelated_rows_preserved: true,
@@ -163,7 +166,8 @@ export async function onRequestPost({ request, env }: Context) {
     const beforeUnrelated = physicalRows
       .filter(({ record }) => !selectedKeys.has(recordFixtureKey(record, idKey)))
       .map(({ record }) => String(record[idKey] || '')).filter(Boolean).sort();
-    const result = await deletePhysicalRows(env, tab, proposed.map((item) => item.row_number));
+    const deleted = await deleteConfirmed(env, tab, proposed.length, (record) => selectedKeys.has(recordFixtureKey(record, idKey))
+      && (scope === 'all_registered_tier4' ? isRegisteredTier4Fixture(record) : isExactOwnedFixture(record, runId)));
     const readback = await readTabPhysicalRows(env, tab);
     const remaining = readback.filter(({ record }) => selectedKeys.has(recordFixtureKey(record, idKey)));
     const afterUnrelated = readback
@@ -171,15 +175,42 @@ export async function onRequestPost({ request, env }: Context) {
       .map(({ record }) => String(record[idKey] || '')).filter(Boolean).sort();
 
     if (remaining.length) return json({ ok: false, error_code: 'CLEANUP_PARTIAL', error: 'Registered fixture cleanup left selected rows behind.', remaining }, { status: 500 });
-    if (JSON.stringify(beforeUnrelated) !== JSON.stringify(afterUnrelated)) {
+    if (missingFrom(beforeUnrelated, afterUnrelated)) {
       return json({ ok: false, error_code: 'CLEANUP_UNRELATED_ROW_CHANGED', error: 'Cleanup changed unrelated rows; operation is unsafe.' }, { status: 500 });
     }
 
-    return json({ ok: true, mode: 'execute', scope, run_id: scope === 'exact_run' ? runId : null, tab, deleted: result.deleted, deleted_fixtures: normalizeManifest(proposed), remaining: 0, unrelated_rows_preserved: true, execution_allowed: false });
+    return json({ ok: true, mode: 'execute', scope, run_id: scope === 'exact_run' ? runId : null, tab, deleted, deleted_fixtures: normalizeManifest(proposed), remaining: 0, unrelated_rows_preserved: true, execution_allowed: false });
   } catch (error) {
+    // A refused or unconfirmed delete says so: never "nothing was changed" once a row may have gone.
+    if (error instanceof SheetsChangeError || env.written.any) return storeUnavailable(error, env);
     if (error instanceof Error && /SHEETS_|Google Sheets/.test(error.message)) return sheetsUnavailable(error);
     return json({ ok: false, error: error instanceof Error ? error.message : 'Fixture cleanup failed.' }, { status: 503 });
   }
+}
+
+/**
+ * Delete the confirmed rows, found again by what they say at the moment of the delete. If they are not
+ * all still there, exactly as confirmed, nothing is deleted.
+ */
+async function deleteConfirmed(env: RuntimeEnv, tab: SheetTab, expected: number, isOne: (record: PhysicalRow['record']) => boolean) {
+  let first = true;
+  const { deleted } = await deleteChosenRows(env, [tab], (snapshot) => {
+    const found = (snapshot[tab] || []).filter((row) => isOne(row.record));
+    if (first && found.length !== expected) throw new SheetsChangeError('SHEETS_ROWS_MOVED', `${tab}:confirmed_rows_changed`);
+    first = false;
+    return { [tab]: found };
+  });
+  return deleted[tab]?.length || 0;
+}
+
+// A row added meanwhile is not a change made here: only a row that has gone is.
+function missingFrom(before: string[], after: string[]) {
+  const left = [...after];
+  return before.some((id) => {
+    const at = left.indexOf(id);
+    if (at >= 0) left.splice(at, 1);
+    return at < 0;
+  });
 }
 
 function tier4MarkerFields(record: Record<string, unknown>) {

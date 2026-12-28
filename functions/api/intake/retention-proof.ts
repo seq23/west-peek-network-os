@@ -10,11 +10,12 @@
  * Running the rules also deletes any REAL record already past its date: that is the rule itself.
  */
 import { retentionProofRecords, s } from '../../_shared/community';
-import { append, deleteRecords, doorGate, json, prepare, rows, runRetention, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
+import { append, deleteRecords, doorGate, json, prepare, rows, runRetention, storeUnavailable, tracked, type CommunityEnv } from '../../_shared/communityStore';
 
-export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
-  const refused = doorGate(request, env);
+export async function onRequestPost({ request, env: bound }: { request: Request; env: CommunityEnv }) {
+  const refused = doorGate(request, bound);
   if (refused) return refused;
+  const env = tracked(bound);
   const now = new Date().toISOString();
   const runId = `wpno-retention-${Date.now()}`;
   const plan = retentionProofRecords(now, runId);
@@ -43,7 +44,7 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
   } catch (error) {
     // Best effort: never leave proof records behind on a failure part way.
     await deleteRecords(env, { responseIds: written.form_responses, gtIds: written.give_take, formIds: written.forms }).catch(() => {});
-    return storeUnavailable(error);
+    return storeUnavailable(error, env);
   }
 }
 

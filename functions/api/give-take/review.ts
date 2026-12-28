@@ -6,7 +6,7 @@
  * for launch. No automatic anonymous relay"): this records that it happened; it sends nothing.
  */
 import { reviewGiveTake, s } from '../../_shared/community';
-import { findRow, json, operator, prepare, rows, storeUnavailable, update, type CommunityEnv } from '../../_shared/communityStore';
+import { addVersions, findRow, json, operator, prepare, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 
 export async function onRequestPost({ request, env }: { request: Request; env: CommunityEnv }) {
   const user = await operator(request, env);
@@ -22,12 +22,15 @@ export async function onRequestPost({ request, env }: { request: Request; env: C
     const offers = all.filter((r) => s(r.record.kind) === 'offer');
     const decided = reviewGiveTake(ask.record, offers.map((r) => r.record), body, user.email, new Date().toISOString());
     if (!decided.ok) return json({ ok: false, error: decided.error }, { status: 400 });
+    const changes = [];
     if (decided.offer) {
       const offerRow = findRow(offers, 'gt_id', s(decided.offer.gt_id));
       if (!offerRow) return json({ ok: false, error: 'That offer no longer exists. Reload Give & Take.' }, { status: 404 });
-      await update(env, 'give_take', offerRow, decided.offer);
+      changes.push({ from: offerRow, record: decided.offer });
     }
-    if (decided.ask !== ask.record) await update(env, 'give_take', ask, decided.ask);
+    if (decided.ask !== ask.record) changes.push({ from: ask, record: decided.ask });
+    // The offer and its ask are written together, or not at all.
+    await addVersions(env, 'give_take', changes);
     return json({ ok: true, status: s(decided.ask.status), offer_status: decided.offer ? s(decided.offer.status) : undefined });
   } catch (error) {
     return storeUnavailable(error);

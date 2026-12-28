@@ -4,7 +4,7 @@
  * gone for good after 30 days unless undone.
  */
 import { DELETE_UNDO_DAYS, responseDeleteAt, s, truthy } from '../../_shared/community';
-import { findRow, json, operator, prepare, rows, storeUnavailable, update, type CommunityEnv } from '../../_shared/communityStore';
+import { addVersions, findRow, json, operator, prepare, rows, storeUnavailable, type CommunityEnv } from '../../_shared/communityStore';
 
 type Ctx = { request: Request; env: CommunityEnv };
 
@@ -42,7 +42,8 @@ export async function onRequestPost({ request, env }: Ctx) {
     if (!findRow(await rows(env, 'forms'), 'form_id', formId)) return json({ ok: false, error: 'That form no longer exists. Reload Forms.' }, { status: 404 });
     const mine = (await rows(env, 'form_responses')).filter((r) => s(r.record.form_id) === formId && (action === 'delete' ? !s(r.record.delete_requested_at) : Boolean(s(r.record.delete_requested_at))));
     const now = new Date().toISOString();
-    for (const row of mine) await update(env, 'form_responses', row, { ...row.record, updated_at: now, delete_requested_at: action === 'delete' ? now : '', delete_requested_by: action === 'delete' ? user.email : '' });
+    // One write for all of them, so they are never left half done.
+    await addVersions(env, 'form_responses', mine.map((row) => ({ from: row, record: { ...row.record, delete_requested_at: action === 'delete' ? now : '', delete_requested_by: action === 'delete' ? user.email : '' } })));
     return json({ ok: true, changed: mine.length, gone_after_days: action === 'delete' ? DELETE_UNDO_DAYS : 0 });
   } catch (error) {
     return storeUnavailable(error);
