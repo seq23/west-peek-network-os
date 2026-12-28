@@ -182,7 +182,7 @@ export async function onRequestPost({ request, env: bound }: Context) {
     return json({ ok: true, mode: 'execute', scope, run_id: scope === 'exact_run' ? runId : null, tab, deleted, deleted_fixtures: normalizeManifest(proposed), remaining: 0, unrelated_rows_preserved: true, execution_allowed: false });
   } catch (error) {
     // A refused or unconfirmed delete says so: never "nothing was changed" once a row may have gone.
-    if (error instanceof SheetsChangeError || env.written.any) return storeUnavailable(error, env);
+    if (error instanceof SheetsChangeError || env.written?.any) return storeUnavailable(error, env);
     if (error instanceof Error && /SHEETS_|Google Sheets/.test(error.message)) return sheetsUnavailable(error);
     return json({ ok: false, error: error instanceof Error ? error.message : 'Fixture cleanup failed.' }, { status: 503 });
   }
