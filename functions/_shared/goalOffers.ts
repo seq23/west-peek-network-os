@@ -8,7 +8,7 @@
  */
 import { s, truthy } from './community';
 import { append, rows, update, type CommunityEnv } from './communityStore';
-import { GOALS_FORM, GOALS_TAB, NEEDS_TAB, onePerGoal, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB } from './goals';
+import { ACTIONS_TAB, GOALS_FORM, GOALS_TAB, NEEDS_TAB, onePerGoal, ownGoal, prepareGoals, readGoalTabs, saveGoalRow, WANTS_TAB } from './goals';
 import { batchReadPhysicalRows } from './sheets';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -47,11 +47,11 @@ export async function saveWants(env: CommunityEnv, payload: Row, submissionId: s
  */
 export async function saveOffer(env: CommunityEnv, payload: Row, submissionId: string) {
   // One read for all four. Trouble reading the need never loses the offer.
-  const tabs = await readGoalTabs(env, [GOALS_TAB, OFFERS_TAB, WANTS_TAB, NEEDS_TAB], [NEEDS_TAB]);
+  const tabs = await readGoalTabs(env, [GOALS_TAB, OFFERS_TAB, WANTS_TAB, NEEDS_TAB, ACTIONS_TAB], [NEEDS_TAB]);
   const helper = ownGoal(tabs[GOALS_TAB], payload.email, s(payload.ref))?.record;
   if (!helper) return refuse(404, 'helper_not_found');
   const goalId = s(payload.goal_id);
-  const goal = goalId ? onePerGoal(tabs[GOALS_TAB].map((r) => r.record)).find((r) => s(r.goal_id) === goalId) : undefined;
+  const goal = goalId ? onePerGoal(tabs[GOALS_TAB].map((r) => r.record), tabs[ACTIONS_TAB].map((r) => r.record)).find((r) => s(r.goal_id) === goalId) : undefined;
   if (!goal || s(goal.wall_status) !== 'shown') return refuse(404, 'goal_not_found');
   const email = s(helper.email).toLowerCase();
   // No offer on your own goal, and none on a goal whose sender did not tick introductions (Scooter, 28 Dec

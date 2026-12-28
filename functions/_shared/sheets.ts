@@ -30,6 +30,7 @@ export const TAB_HEADERS = {
   goals_2027_needs: ['goal_id', 'created_at', 'updated_at', 'need', ...PROOF_HEADERS],
   goals_2027_need_told: ['goal_id', 'created_at', 'updated_at', 'told', ...PROOF_HEADERS],
   goals_2027_help_offers: ['offer_id', 'created_at', 'updated_at', 'submission_id', 'goal_id', 'helper_goal_id', 'goal_owner_name', 'goal', 'need', 'helper_name', 'helper_email', 'how_they_can_help', 'matched', 'matched_at', 'matched_by', 'test', ...PROOF_HEADERS],
+  goals_2027_actions: ['action_id', 'goal_id', 'offer_id', 'action', 'at', 'by', ...PROOF_HEADERS],
   give_take: ['gt_id', 'created_at', 'updated_at', 'kind', 'public_id', 'ask_public_id', 'status', 'name', 'email', 'words', 'public_words', 'help_kind', 'share_consent_at', 'newsletter', 'email_confirmed_at', 'reviewer', 'reviewed_by', 'reviewed_at', 'business_only_confirmed', 'both_said_yes_at', 'introduced_at', 'intro_note', 'ended_at', 'intake_id', 'host', 'submission_id', 'test', ...PROOF_HEADERS]
 } as const;
 
@@ -109,30 +110,6 @@ export async function updateRecordByRowNumber(env: RuntimeEnv, tab: SheetTab, ro
   if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
   const payload = await response.json() as { updatedData?: { values?: string[][] } };
   return { row_number: rowNumber, record: writtenRow(tab, record, payload.updatedData) };
-}
-
-/**
- * Write just these cells, all in one request, so Sheets changes all of them or none. A row is still named
- * by its number, so a caller whose rows can move reads again and checks (goals.ts setWallStatus).
- * RAW: each value reads back exactly as it was sent.
- */
-export async function updateCells(env: RuntimeEnv, tab: SheetTab, writes: Array<{ rowNumber: number; values: Record<string, unknown> }>) {
-  assertSheetsConfigured(env);
-  const token = await getServiceAccountToken(env);
-  await validateTabHeaders(env, token, tab);
-  const headers = TAB_HEADERS[tab] as readonly string[];
-  const data = writes.flatMap(({ rowNumber, values }) => Object.entries(values).map(([key, value]) => {
-    const at = headers.indexOf(key);
-    if (!Number.isInteger(rowNumber) || rowNumber < 2 || at < 0) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:${key}:${rowNumber}`);
-    const cell = `${columnName(at + 1)}${rowNumber}`;
-    return { range: `${tab}!${cell}:${cell}`, values: [[serializeCell(value)]] };
-  }));
-  const response = await sheetsFetch(env, token, 'values:batchUpdate', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ valueInputOption: 'RAW', data })
-  });
-  if (!response.ok) throw new Error(`SHEETS_UPDATE_FAILED:${tab}:${response.status}:${await response.text()}`);
 }
 
 /** The row as Google says it now stands, from the write's own answer. No answer, or another row's: the write is unproven. */

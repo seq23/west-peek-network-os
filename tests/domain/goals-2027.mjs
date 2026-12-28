@@ -20,7 +20,7 @@ const member = HEAD.contacts.map((h) => ({ contact_id: 'contact_1', email: 'exis
 
 let worlds = 0;
 function freshWorld() {
-  const google = fakeGoogle({ contacts: [HEAD.contacts, member], intake_queue: [HEAD.intake_queue], provider_replay_guard: [HEAD.provider_replay_guard] });
+  const google = fakeGoogle({ contacts: [HEAD.contacts, member], intake_queue: [HEAD.intake_queue], provider_replay_guard: [HEAD.provider_replay_guard], goals_2027_actions: [HEAD.goals_2027_actions] });
   globalThis.fetch = google.fetch;
   const env = { WP_NETWORK_OS_INTAKE_SECRET: SECRET, APP_SESSION_SECRET: SESSION, ADMIN_EMAIL_ALLOWLIST: 'partner@example.com', GOOGLE_SHEET_ID: `goals_sheet_${++worlds}`, GOOGLE_SERVICE_ACCOUNT_EMAIL: 'sa@test.iam.gserviceaccount.com', GOOGLE_PRIVATE_KEY: KEY };
   return { google, env, app: makeApp(fns, env) };
@@ -596,22 +596,20 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const shownAs = async () => (await op('GET', '/api/goals-2027')).data.goals.filter((g) => g.goal === 'Open a studio').map((g) => g.wall_status);
   const cards = async () => (await wall()).data.goals.filter((g) => g.goal === 'Open a studio').length;
 
-  eq((await op('POST', '/api/goals-2027', { goal_id: id, wall_status: 'hidden' })).status, 200, 'take it off the wall');
-  eq(await cards(), 0, 'and it is gone from the public wall');
-  eq((await wall()).data.count, 1, 'and from the count');
-  eq(twins().map((r) => r.wall_status), ['hidden', 'hidden'], 'every copy is hidden');
-
-  await op('POST', '/api/goals-2027', { goal_id: id, wall_status: 'shown' });
-  eq([await cards(), (await wall()).data.count], [1, 2], 'put back: one card, counted once');
-  eq(await shownAs(), ['shown'], 'partners see it once');
-
-  // One copy hidden and the other not (hidden by hand, or half saved): it stays hidden.
+  // One copy hidden in its own cell and the other not (hidden before the actions tab): it stays hidden.
   const [header, ...sheet] = world.google.state.tabs.goals_2027;
-  sheet.filter((row) => row[header.indexOf('submission_id')] === 'twin_1')[1][header.indexOf('wall_status')] = 'hidden';
+  const second = sheet.filter((row) => row[header.indexOf('submission_id')] === 'twin_1')[1];
+  second[header.indexOf('wall_status')] = 'hidden';
   eq([await cards(), (await wall()).data.count], [0, 1], 'one hidden copy hides the goal');
   eq(await shownAs(), ['hidden'], 'and partners are told it is hidden');
   const offered = await call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'twin_offer', goal_id: id, ref: 'solo_1', email: 'sol@example.com' });
   eq(offered.status, 404, 'and nobody can offer help on it');
+
+  eq((await op('POST', '/api/goals-2027', { goal_id: id, wall_status: 'shown' })).status, 200, 'put back');
+  eq([await cards(), (await wall()).data.count], [1, 2], 'one card, counted once');
+  eq(await shownAs(), ['shown'], 'partners see it once');
+  eq((await op('POST', '/api/goals-2027', { goal_id: id, wall_status: 'hidden' })).status, 200, 'take it off the wall');
+  eq([await cards(), (await wall()).data.count], [0, 1], 'gone from the public wall and the count');
 
   // A blank row is not a goal.
   world.google.state.tabs.goals_2027.push(header.map(() => ''));
@@ -620,99 +618,125 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(world.google.state.tabs.goals_2027.at(-1).every((cell) => !cell), 'and the blank row is left as it was');
 }
 
-// Sheets writes by row number, so a row removed above (Remove a person, Clear test entries, a hand
-// delete) slides everyone up while a hide or put-back is being written (review, 28 Dec 2026).
+// Hide and put-back add a line to their own tab and write no goal row, so rows that move (Remove a person,
+// Clear test entries, a hand delete or sort) cannot put a hide on the wrong goal (review, 28 Dec 2026).
 {
   const three = async () => {
     world = freshWorld();
     for (const [id, goal] of [['top_1', 'Run a race'], ['mid_1', 'Learn to swim'], ['low_1', 'Open a studio']]) await submit({ submission_id: id, email: `${id}@example.com`, goal });
   };
-  const stored = (goal) => rowsOf('goals_2027').find((r) => r.goal === goal);
-  const idOf = (goal) => stored(goal).goal_id;
+  const idOf = (goal) => rowsOf('goals_2027').find((r) => r.goal === goal).goal_id;
   const set = (id, wall_status) => op('POST', '/api/goals-2027', { goal_id: id, wall_status });
-  const removeRow = (goal) => { const t = world.google.state.tabs.goals_2027; t.splice(t.findIndex((r) => r.includes(goal)), 1); };
-  // `act` stands in for the nth and later writes to the goals tab, for `times` of them.
-  const onWrite = (act, { from = 1, times = 1 } = {}) => {
+  const onWall = async () => (await wall()).data.goals.map((g) => g.goal).sort();
+  const listed = async (goal) => (await op('GET', '/api/goals-2027')).data.goals.find((g) => g.goal === goal)?.wall_status;
+  const tab = (name) => world.google.state.tabs[name];
+  const line = (over) => tab('goals_2027_actions').push(HEAD.goals_2027_actions.map((h) => ({ action_id: `act_hand_${tab('goals_2027_actions').length}`, ...over })[h] || ''));
+  // Every write the app sends while `run` goes, as the path and body.
+  const writes = async (run) => {
     const real = world.google.fetch;
-    let seen = 0;
+    const sent = [];
     globalThis.fetch = async (input, init = {}) => {
       const url = String(input.url || input);
-      const write = url.includes('sheets.googleapis.com') && (init.method || 'GET') !== 'GET' && (decodeURIComponent(url) + (init.body || '')).includes('goals_2027');
-      if (write && ++seen >= from && seen < from + times) return act(() => real(input, init));
+      if (url.includes('sheets.googleapis.com') && (init.method || 'GET') !== 'GET') sent.push(decodeURIComponent(url) + (init.body || ''));
       return real(input, init);
     };
+    await run();
+    globalThis.fetch = real;
+    return sent;
   };
 
   await three();
-  let neighbour = stored('Open a studio');
-  onWrite((send) => { removeRow('Run a race'); return send(); });
-  eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'a hide while a row above is removed still lands');
-  eq(stored('Learn to swim').wall_status, 'hidden', 'on the goal that was picked');
-  eq(stored('Open a studio'), neighbour, 'and the next person\'s row is exactly as it was');
+  const goalsBefore = JSON.stringify(tab('goals_2027'));
+  const sent = await writes(async () => {
+    eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'hide');
+  });
+  eq([sent.length, sent[0].includes('values/goals_2027_actions!A:ZZ:append')], [1, true], 'the one write is a line added to the actions tab');
+  eq(JSON.stringify(tab('goals_2027')), goalsBefore, 'no goal row is written');
+  const [first] = rowsOf('goals_2027_actions');
+  eq([first.goal_id, first.action, first.by, Number.isNaN(Date.parse(first.at))], [idOf('Learn to swim'), 'hidden', 'partner@example.com', false], 'goal, action, partner and time');
+  eq(await onWall(), ['Open a studio', 'Run a race'], 'off the public wall');
+  eq((await wall()).data.count, 2, 'and the count');
+  eq([await listed('Learn to swim'), await listed('Open a studio')], ['hidden', 'shown'], 'partners see which');
+  const resent = async (id, goal) => (await submit({ submission_id: id, email: `${id}@example.com`, goal })).data.wall_status;
+  eq([await resent('mid_1', 'Learn to swim'), await resent('low_1', 'Open a studio')], ['hidden', 'shown'], 'and a resend is told the same');
+  const helpSwim = (submission_id) => call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id, goal_id: idOf('Learn to swim'), ref: 'low_1', email: 'low_1@example.com' });
+  eq([(await helpSwim('offer_hidden')).status, rowsOf('goals_2027_help_offers').length], [404, 0], 'nobody can offer help on a goal hidden by a line');
 
+  // Rows move under the lines: each still names its goal.
+  tab('goals_2027').splice(1, 1);
+  eq(await onWall(), ['Open a studio'], 'a row removed above changes nothing about who is hidden');
+  eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back');
+  eq(await onWall(), ['Learn to swim', 'Open a studio'], 'on the wall again');
+  const taken = await helpSwim('offer_shown');
+  ok(taken.status !== 404, 'and once put back it is found again');
+  eq((await set(idOf('Open a studio'), 'hidden')).status, 200, 'another partner hides the neighbour');
+  eq(await onWall(), ['Learn to swim'], 'and it stays hidden');
+
+  // The newest line by time wins, not the lowest row: the tab may be sorted by hand.
+  const [head, ...lines] = tab('goals_2027_actions');
+  tab('goals_2027_actions').splice(0, Infinity, head, ...lines.reverse());
+  eq(await onWall(), ['Learn to swim'], 'a sorted actions tab reads the same');
+
+  // A goal hidden in its own cell before the actions tab stays hidden until a partner puts it back.
   await three();
-  await set(idOf('Learn to swim'), 'hidden');
-  neighbour = stored('Open a studio');
-  onWrite((send) => { removeRow('Run a race'); return send(); });
-  eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back while a row above is removed');
-  eq(stored('Learn to swim').wall_status, 'shown', 'the picked goal is back');
-  eq(stored('Open a studio'), neighbour, 'and the next person\'s row is exactly as it was');
+  tab('goals_2027')[2][HEAD.goals_2027.indexOf('wall_status')] = 'hidden';
+  eq(await onWall(), ['Open a studio', 'Run a race'], 'an old hide still counts');
+  eq(await listed('Learn to swim'), 'hidden', 'and partners see it as hidden');
+  eq((await submit({ submission_id: 'mid_1', email: 'mid_1@example.com', goal: 'Learn to swim' })).data.wall_status, 'hidden', 'and its sender is not told it is showing');
+  eq((await set(idOf('Learn to swim'), 'shown')).status, 200, 'put back');
+  eq((await onWall()).length, 3, 'it shows again');
 
-  await three();
-  onWrite((send) => { removeRow('Run a race'); return send(); });
-  eq((await set(idOf('Open a studio'), 'hidden')).status, 200, 'the last row slides up too');
-  eq(stored('Open a studio').wall_status, 'hidden', 'and is found again');
-  eq(world.google.state.tabs.goals_2027.slice(3).flat().filter(Boolean), [], 'with nothing left behind on the empty row');
-
-  await three();
-  neighbour = stored('Open a studio');
-  const gone = idOf('Learn to swim');
-  onWrite((send) => { removeRow('Learn to swim'); return send(); });
-  eq((await set(gone, 'hidden')).status, 404, 'the picked goal itself removed mid-write: no success');
-  eq(stored('Open a studio'), neighbour, 'and the row that took its place is exactly as it was');
-
-  // Someone keeps changing it back: never answered as done.
+  // A tie, a word that is not "shown", and a time that cannot be read all hide.
   await three();
   const id = idOf('Learn to swim');
-  onWrite(async (send) => {
-    const answer = await send();
-    const [header, ...sheet] = world.google.state.tabs.goals_2027;
-    sheet[1][header.indexOf('wall_status')] = 'shown';
-    return answer;
-  }, { times: Infinity });
-  let res = await set(id, 'hidden');
-  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a change that will not stick is not reported as done');
-  eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
+  line({ goal_id: id, action: 'shown', at: '2027-01-02T00:00:00.000Z' });
+  line({ goal_id: id, action: 'hidden', at: '2027-01-02T00:00:00.000Z' });
+  eq((await onWall()).length, 2, 'on a tie, hidden');
+  eq((await set(id, 'shown')).status, 200, 'a press beats every line it saw, even one dated ahead of this clock');
+  eq((await onWall()).length, 3, 'and shows');
+  line({ goal_id: idOf('Run a race'), action: 'hide', at: '2027-01-02T00:00:00.000Z' });
+  eq((await onWall()).length, 2, 'a mistyped action hides');
+  line({ goal_id: id, action: 'hidden', at: 'last night' });
+  eq((await onWall()).length, 1, 'a hidden line with no readable time hides');
+  let res = await set(id, 'shown');
+  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a put-back that another line outweighs is not reported as done');
 
-  // The read after the write fails: unknown, so not done.
-  await three();
-  onWrite(async (send) => { const answer = await send(); world.google.state.failReads.push(400); return answer; });
-  res = await set(idOf('Learn to swim'), 'hidden');
-  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a write that cannot be checked is not reported as done');
-  eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
-
-  // Two copies of one goal change in one write, so one can never be left behind.
-  await three();
-  const sheet = world.google.state.tabs.goals_2027;
-  sheet.push([...sheet[2]]);
-  onWrite(() => new Response('{}', { status: 500 }), { from: 2, times: Infinity });
-  eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'both copies, one write');
-  eq(rowsOf('goals_2027').filter((r) => r.goal === 'Learn to swim').map((r) => r.wall_status), ['hidden', 'hidden'], 'neither copy is left public');
-
-  // A save in the same millisecond as a hide carries the same plain time: it is not this call's write.
-  const RealDate = globalThis.Date;
-  const at = RealDate.now();
-  globalThis.Date = class extends RealDate {
-    constructor(...args) { super(...(args.length ? args : [at])); }
-    static now() { return at; }
-  };
-  try {
+  // The tab missing, or with another header: nothing is read as "not hidden".
+  for (const [broken, label] of [[() => { delete world.google.state.tabs.goals_2027_actions; }, 'missing'], [() => { tab('goals_2027_actions')[0] = ['something', 'else']; }, 'header changed']]) {
     await three();
-    eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'a hide in the same millisecond as another goal\'s save lands');
-    eq((await set('goal_nope', 'hidden')).status, 404, 'and an unknown goal is still not found');
-  } finally {
-    globalThis.Date = RealDate;
+    const hide = idOf('Learn to swim');
+    await set(hide, 'hidden');
+    broken();
+    const seen = await wall();
+    eq([seen.status, seen.data.ok, seen.text.includes('Learn to swim'), seen.text.includes('Run a race')], [503, false, false, false], `${label}: the wall says it cannot be read`);
+    eq((await op('GET', '/api/goals-2027')).status, 503, `${label}: so does the partner list`);
+    eq((await set(hide, 'shown')).status, 503, `${label}: a put-back is refused`);
+    const offer = await call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'o_1', goal_id: idOf('Open a studio'), ref: 'low_1', email: 'low_1@example.com' });
+    eq(offer.status, 503, `${label}: an offer is not taken on a goal that may be hidden`);
+    // A crowd can still send goals, and nobody is told theirs is showing.
+    const fresh = await submit({ submission_id: 'new_1', email: 'new@example.com', goal: 'Read more' });
+    eq([fresh.status, fresh.data.ok], [200, true], `${label}: a new goal is still saved`);
+    const retry = await submit({ submission_id: 'mid_1', email: 'mid_1@example.com', goal: 'Learn to swim' });
+    eq([retry.status, retry.data.wall_status], [200, 'held'], `${label}: a resend answers "held", never "shown"`);
+    ok(label !== 'missing' || !tab('goals_2027_actions'), 'and no page load made the tab');
   }
+
+  // The read fails before the line is added: nothing changed, and said so.
+  await three();
+  let swim = idOf('Learn to swim');
+  world.google.state.failReads.push(400);
+  res = await set(swim, 'hidden');
+  eq([res.status, rowsOf('goals_2027_actions').length], [503, 0], 'refused, nothing written');
+
+  // The write fails, or its answer is lost: not known, so never "done" and never "nothing was changed".
+  await three();
+  swim = idOf('Learn to swim');
+  world.google.state.failWrites.push(500, 500, 500, 500);
+  res = await set(swim, 'hidden');
+  world.google.state.failWrites.length = 0;
+  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a failed write is not reported as done');
+  eq(/Nothing was changed/.test(res.data.error), false, 'and does not claim nothing changed');
+  eq((await set('goal_nope', 'hidden')).status, 404, 'an unknown goal is not found');
 }
 
 console.log(`goals-2027: ${checks} checks passed`);
