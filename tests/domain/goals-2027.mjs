@@ -8,8 +8,11 @@ import { randomBytes } from 'node:crypto';
 import { fakeGoogle, loadFunctions, makeApp, sessionCookie, throwawayKey } from '../integration/community-harness.mjs';
 
 let checks = 0;
-const ok = (c, m) => { assert.ok(c, m); checks += 1; };
-const eq = (a, b, m) => { assert.deepEqual(a, b, m); checks += 1; };
+// RED PROOF ONLY (removed in the fix commit): list every failing check in one CI run.
+process.on('exit', () => { if (red.length) { console.log(`RED ${red.length}:\n${red.join('\n')}`); process.exitCode = 1; } });
+const red = [];
+const ok = (c, m) => { try { assert.ok(c, m); } catch { red.push(`RED: ${m}`); } checks += 1; };
+const eq = (a, b, m) => { try { assert.deepEqual(a, b, m); } catch { red.push(`RED: ${m}`); } checks += 1; };
 
 const fns = await loadFunctions();
 const SECRET = randomBytes(24).toString('hex');
@@ -141,6 +144,12 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(!res.text.includes('Sam from Harlem'), 'no chosen name on the wall, not even an old one');
   eq(Object.keys(res.data.goals[0]).sort(), ['goal', 'goal_id', 'label', 'matched', 'need', 'open_to_intros'], 'an open card: goal, role and city, and what they need');
   ok(!/@|Jordan Guest|contact_/.test(res.text), 'no email, name or contact id on the wall');
+  // A row emptied by hand in the sheet is nobody: it is not counted in the public number.
+  const emptied = tab[0].map(() => '');
+  emptied[tab[0].indexOf('updated_at')] = new Date().toISOString();
+  tab.push(emptied);
+  eq((await wall()).data.count, count + 3, 'a row with no goal_id is not counted');
+  tab.pop();
 }
 
 // 8. Partners see everyone and can take a goal off the wall or put it back.
@@ -452,17 +461,31 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq(view.goals.find((g) => g.goal === 'Write a book').need, 'A private editor', 'partners see the need of a closed goal too');
   eq(view.offers.map((o) => o.need), ['', needOf('need_1')[0]], 'and on each offer, newest first');
 
-  eq((await offer({ submission_id: 'o_closed', goal_id: goalOf('need_2') })).data.result, 'offer_saved', 'a goal closed to introductions still takes an offer');
+  // No introductions wanted, no offers: the door refuses one however it is posted (Scooter, 28 Dec 2026).
+  const offered = () => rowsOf('goals_2027_help_offers').length;
+  const kept = offered();
+  eq((await offer({ submission_id: 'o_closed', goal_id: goalOf('need_2') })).data.error_code, 'not_open', 'a goal closed to introductions takes no offer');
+  eq(offered(), kept, 'and nothing is stored');
+  // A goal with no answer at all is closed, and an offer saved while it was open stays for the partners.
+  const goalsTab = world.google.state.tabs.goals_2027;
+  const marathon = goalsTab.find((r) => r.includes(goalOf('need_3')));
+  const answer = goalsTab[0].indexOf('intro_opt_in');
+  marathon[answer] = '';
+  eq((await offer({ submission_id: 'o_blank', goal_id: goalOf('need_3') })).data.error_code, 'not_open', 'no introductions answer counts as closed');
+  eq((await op('GET', '/api/goals-2027')).data.offers.length, kept, 'saved offers are kept');
+  marathon[answer] = 'yes';
 
-  // The marker never lands (a changed header): the need stays off the wall, and a retry puts it on.
+  // The marker never lands (a changed header): no goal is saved without it, and a retry saves both once.
   const toldHeader = world.google.state.tabs.goals_2027_need_told[0];
   world.google.state.tabs.goals_2027_need_told[0] = toldHeader.map((h) => (h === 'told' ? 'tell' : h));
   const half = { submission_id: 'need_6', email: 'mo@example.com', name: 'Mo Mid', goal: 'Plant a garden', intro_opt_in: false, need: 'Seeds', need_public: true };
-  await submit(half);
+  const failed = await submit(half);
   world.google.state.tabs.goals_2027_need_told[0] = toldHeader;
-  eq(card((await wall()).data.goals, 'Plant a garden').need, '', 'no marker, no need on the wall');
-  await submit(half);
-  eq(card((await wall()).data.goals, 'Plant a garden').need, 'Seeds', 'the retry marks it');
+  eq(failed.status, 503, 'a marker that fails to save is not ok');
+  ok(!rowsOf('goals_2027').some((r) => r.submission_id === 'need_6'), 'and no goal is on the sheet without it');
+  eq((await submit(half)).data.ok, true, 'the retry saves');
+  eq(card((await wall()).data.goals, 'Plant a garden')?.need, 'Seeds', 'the goal arrives with its need');
+  eq(rowsOf('goals_2027_needs').filter((r) => r.need === 'Seeds').length, 1, 'the retry writes over the same need row');
 
   // The need cannot be read (a changed header): the offer is still saved.
   await submit({ submission_id: 'need_4', email: 'lee@example.com', name: 'Lee Late', goal: 'Launch a podcast', need: 'An editor' });
