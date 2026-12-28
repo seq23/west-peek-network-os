@@ -94,7 +94,7 @@ const colIndex = (letters) => letters.split('').reduce((n, c) => n * 26 + (c.cha
  * `fail` makes every Sheets call answer that status; `sharing` is the Drive permissions list.
  */
 export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
-  const state = { tabs: {}, ids: {}, nextId: 100, fail: 0, calls: [], sharing: [{ type: 'user', role: 'owner', emailAddress: 'sequoia@westpeek.ventures' }, { type: 'user', role: 'writer', emailAddress: 'network-os@service.iam.gserviceaccount.com' }] };
+  const state = { tabs: {}, ids: {}, nextId: 100, fail: 0, failReads: [], failWrites: [], calls: [], sharing: [{ type: 'user', role: 'owner', emailAddress: 'sequoia@westpeek.ventures' }, { type: 'user', role: 'writer', emailAddress: 'network-os@service.iam.gserviceaccount.com' }] };
   for (const [name, rows] of Object.entries(initialTabs)) { state.tabs[name] = rows.map((r) => [...r]); state.ids[name] = state.nextId++; }
   const reply = (status, body) => new Response(typeof body === 'string' ? body : JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } });
   function parseRange(raw) {
@@ -115,6 +115,9 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       throw new Error(`fake google: unexpected host ${url.host}`);
     }
     if (state.fail) return reply(state.fail, { error: { message: `fake failure ${state.fail}` } });
+    // One status per call, taken in order: the next reads (GET) or the next writes answer it.
+    const next = method === 'GET' ? state.failReads.shift() : state.failWrites.shift();
+    if (next) return reply(next, { error: { message: `fake failure ${next}` } });
     const path = url.pathname.replace(/^\/v4\/spreadsheets\/[^/:]+/, '');
     const body = init.body ? JSON.parse(init.body) : null;
     if (path === '' && method === 'GET') {
@@ -132,13 +135,21 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       return reply(200, { replies: [] });
     }
     if (path === '/values:batchGet' && method === 'GET') {
-      // One column per range (`tab!C2:C`), majorDimension COLUMNS, as sheets.ts readTabColumns asks.
-      const valueRanges = url.searchParams.getAll('ranges').map((raw) => {
-        const { tab, startRow, startCol } = parseRange(raw);
-        const rows = state.tabs[tab] || [];
-        const column = rows.slice(startRow - 1).map((r) => (r[startCol - 1] ?? ''));
-        while (column.length && column[column.length - 1] === '') column.pop();
-        return { range: raw, values: url.searchParams.get('majorDimension') === 'COLUMNS' ? [column] : column.map((v) => [v]) };
+      // Columns mode: one column per range (`tab!C2:C`), as readTabColumns asks. Otherwise whole rows
+      // (`tab!A:ZZ`, `'tab'!1:1`, `'tab'`). A tab that is not there is a 400, as at Google.
+      const ranges = url.searchParams.getAll('ranges');
+      const gone = ranges.find((raw) => !state.tabs[parseRange(raw).tab]);
+      if (gone) return reply(400, { error: { message: `Unable to parse range: ${gone}` } });
+      const valueRanges = ranges.map((raw) => {
+        const { tab, startRow, endRow, startCol } = parseRange(raw);
+        const rows = state.tabs[tab];
+        if (url.searchParams.get('majorDimension') === 'COLUMNS') {
+          const column = rows.slice(startRow - 1).map((r) => (r[startCol - 1] ?? ''));
+          while (column.length && column[column.length - 1] === '') column.pop();
+          return { range: raw, values: [column] };
+        }
+        const firstOnly = /!1:1$/.test(decodeURIComponent(raw));
+        return { range: raw, values: rows.slice(startRow - 1, firstOnly ? 1 : endRow === Infinity ? undefined : endRow).map((r) => [...r]) };
       });
       return reply(200, { valueRanges });
     }
@@ -150,11 +161,12 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       if (valuesMatch[2] === 'append') {
         rows.push(...body.values.map((r) => r.map(String)));
         const n = rows.length;
-        return reply(200, { updates: { updatedRange: `${tab}!A${n}:ZZ${n}` } });
+        const written = url.searchParams.get('includeValuesInResponse') === 'true' ? { updatedData: { values: [[...rows[n - 1]]] } } : {};
+        return reply(200, { updates: { updatedRange: `${tab}!A${n}:ZZ${n}`, ...written } });
       }
       if (method === 'PUT') {
         body.values.forEach((r, i) => { const at = startRow - 1 + i; while (rows.length <= at) rows.push([]); rows[at] = r.map(String); });
-        return reply(200, {});
+        return reply(200, url.searchParams.get('includeValuesInResponse') === 'true' ? { updatedData: { values: [[...rows[startRow - 1]]] } } : {});
       }
       const slice = rows.slice(startRow - 1, endRow === Infinity ? undefined : endRow);
       return reply(200, { values: slice.map((r) => [...r]) });

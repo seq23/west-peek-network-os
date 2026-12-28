@@ -12,7 +12,7 @@ import { requireAuthenticatedUser, type AuthEnv } from './auth';
 import { checkSiteFormSecret } from './siteFormContact';
 
 export type CommunityEnv = RuntimeEnv & AuthEnv & { WP_NETWORK_OS_INTAKE_SECRET?: string; WP_NETWORK_OS_INTAKE_ALLOWED_ORIGINS?: string };
-type Physical = { rowNumber: number; record: Row };
+export type Physical = { rowNumber: number; record: Row };
 
 /** The three tabs exist (made on first use when the sheet predates them); then read them. */
 export async function prepare(env: RuntimeEnv) {

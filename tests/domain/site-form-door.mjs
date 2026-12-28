@@ -83,7 +83,7 @@ function fakeSheets({ contacts = [], guard = [], fail = () => false, tokenDown =
       const row = JSON.parse(init.body).values[0];
       tabs[tab].push(row);
       const n = tabs[tab].length;
-      return reply({ updates: { updatedRange: `${tab}!A${n}:${colLetter(row.length)}${n}` } });
+      return reply({ updates: { updatedRange: `${tab}!A${n}:${colLetter(row.length)}${n}`, updatedData: { values: [row] } } });
     }
     const m = a1.match(/^([A-Z]+)(\d*):([A-Z]+)(\d*)$/);
     const whole = !m[2];
@@ -92,7 +92,7 @@ function fakeSheets({ contacts = [], guard = [], fail = () => false, tokenDown =
       log.push(call);
       if (fail(call)) return reply({ error: 'down' }, 500);
       tabs[tab][Number(m[2]) - 1] = JSON.parse(init.body).values[0];
-      return reply({});
+      return reply({ updatedData: { values: [tabs[tab][Number(m[2]) - 1]] } });
     }
     const kind = whole ? 'read_whole' : Number(m[2]) === 1 ? 'headers' : 'row';
     const call = { method, kind, tab, row: Number(m[2]) || 0 };

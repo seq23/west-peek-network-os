@@ -53,9 +53,9 @@ function fakeSheets({ contacts = [] } = {}) {
       writes.push({ method, tab, kind: 'append' });
       tabs[tab].push(JSON.parse(init.body).values[0]);
       const n = tabs[tab].length;
-      return reply({ updates: { updatedRange: `${tab}!A${n}:${colLetter(HEADERS[tab].length)}${n}` } });
+      return reply({ updates: { updatedRange: `${tab}!A${n}:${colLetter(HEADERS[tab].length)}${n}`, updatedData: { values: [tabs[tab][n - 1]] } } });
     }
-    if (method !== 'GET') { writes.push({ method, tab: path, kind: 'other' }); return reply({}); }
+    if (method !== 'GET') { writes.push({ method, tab: path, kind: 'other' }); return reply(method === 'PUT' ? { updatedData: { values: JSON.parse(init.body).values } } : {}); }
     const [tab, a1] = path.replace(/^values\//, '').split('!');
     if (a1 === 'A:ZZ') return reply({ values: tabs[tab] });
     const rowNumber = Number(a1.match(/^A(\d+):/)?.[1] || 0);

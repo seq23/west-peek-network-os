@@ -8,9 +8,9 @@
  * The public wall only ever gets the goal, the role and the city, never a name, an email or a record.
  */
 import { s, truthy } from './community';
-import { append, rows, update, type CommunityEnv } from './communityStore';
+import { append, rows, update, type CommunityEnv, type Physical } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
-import { createMissingTabs, type SheetTab } from './sheets';
+import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -110,39 +110,52 @@ export function readGoal(payload: Row) {
   return { ok: true as const, goal };
 }
 
-/** One row per goal on a side tab, written over. */
-export async function saveGoalRow(env: CommunityEnv, tab: SheetTab, goalId: string, values: Row) {
+/** Every tab one step looks at, in ONE read (Google allows 60 reads a minute). The goal tabs are made
+ *  only when that read finds one missing or blank, so an ordinary save spends nothing on checking. */
+/** `spare` names side tabs that must never cost a member their own row: one whose header was changed
+ *  is read as empty, and writing to it still fails. */
+export async function readGoalTabs(env: CommunityEnv, tabs: readonly SheetTab[], spare: readonly SheetTab[] = []) {
+  try {
+    return await batchReadPhysicalRows(env, tabs);
+  } catch (error) {
+    if (!/^SHEETS_SCHEMA_MISMATCH|^Google Sheets batch read failed: 400/.test(error instanceof Error ? error.message : '')) throw error;
+    await createMissingTabs(env, GOALS_TABS, { recheck: true });
+    return batchReadPhysicalRows(env, tabs, spare);
+  }
+}
+
+/** One row per goal on a side tab, written over. `known` is that tab as this request just read it. */
+export async function saveGoalRow(env: CommunityEnv, tab: SheetTab, goalId: string, values: Row, known: Physical[]) {
   const now = new Date().toISOString();
-  const row = (await rows(env, tab)).find((r) => s(r.record.goal_id) === goalId);
+  const row = known.find((r) => s(r.record.goal_id) === goalId);
   if (row) await update(env, tab, row, { ...row.record, ...values, updated_at: now });
   else await append(env, tab, { goal_id: goalId, created_at: now, updated_at: now, ...values });
 }
 
 /** The need, then the marker: a marker that fails to save leaves the need off the wall, never on it. */
-async function saveNeed(env: CommunityEnv, goalId: string, goal: { need: string; need_public: boolean }) {
+async function saveNeed(env: CommunityEnv, goalId: string, goal: { need: string; need_public: boolean }, needs: Physical[], told: Physical[]) {
   if (!goal.need) return;
-  await saveGoalRow(env, NEEDS_TAB, goalId, { need: goal.need });
-  if (goal.need_public) await saveGoalRow(env, NEED_TOLD_TAB, goalId, { told: 'yes' });
+  await saveGoalRow(env, NEEDS_TAB, goalId, { need: goal.need }, needs);
+  if (goal.need_public) await saveGoalRow(env, NEED_TOLD_TAB, goalId, { told: 'yes' }, told);
 }
 
 /** The goal a sender proves is theirs: the reference only they were given, AND their email. */
-export async function ownGoal(env: CommunityEnv, emailValue: unknown, reference: string) {
+export function ownGoal(goals: Physical[], emailValue: unknown, reference: string) {
   const email = cut(emailValue, 140).toLowerCase();
   if (!email || !reference) return undefined;
-  return (await rows(env, GOALS_TAB)).find((r) => s(r.record.submission_id) === reference && s(r.record.email).toLowerCase() === email);
+  return goals.find((r) => s(r.record.submission_id) === reference && s(r.record.email).toLowerCase() === email);
 }
 
 /** Save the member first, then the goal row. A retry with the same submission_id returns the first row. */
 export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: string) {
   const read = readGoal(payload);
   if (!read.ok) return { ok: false as const, status: 400, error_code: read.error_code };
-  await prepareGoals(env);
-  const goals = await rows(env, GOALS_TAB);
-  const seen = goals.find((r) => s(r.record.submission_id) === submissionId);
+  const tabs = await readGoalTabs(env, [GOALS_TAB, GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB, 'contacts'], [GOAL_EXTRAS_TAB, NEEDS_TAB, NEED_TOLD_TAB]);
+  const seen = tabs[GOALS_TAB].find((r) => s(r.record.submission_id) === submissionId);
   if (seen) {
     // A retry after the second write failed still records the second opt-in.
-    if (read.goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(seen.record.goal_id), { offer_help: 'yes' });
-    await saveNeed(env, s(seen.record.goal_id), read.goal);
+    if (read.goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(seen.record.goal_id), { offer_help: 'yes' }, tabs[GOAL_EXTRAS_TAB]);
+    await saveNeed(env, s(seen.record.goal_id), read.goal, tabs[NEEDS_TAB], tabs[NEED_TOLD_TAB]);
     return { ok: true as const, result: 'duplicate_ignored', card: wallCard(seen.record), wall_status: s(seen.record.wall_status) };
   }
 
@@ -154,7 +167,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   const contact = await upsertSiteFormContact(env, {
     email: goal.email, name: goal.name, host, form: GOALS_FORM, submission_id: submissionId,
     goal_2027: goal.goal, city: goal.city, describes_themselves_as: goal.describe, open_to_intros: goal.intro_opt_in ? 'yes' : 'no', offers_to_help: goal.offer_help ? 'yes' : 'no'
-  }, { isProof: false, runId: '', testId: '' }, { newContactTags, onlyUpdateTagged: goal.test ? 'TEST' : '' });
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags, onlyUpdateTagged: goal.test ? 'TEST' : '', contacts: tabs.contacts });
   if (contact.result === 'created') clearMemberCountCache(env.GOOGLE_SHEET_ID);
 
   const now = new Date().toISOString();
@@ -167,8 +180,9 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
     test: goal.test ? 'true' : ''
   };
   await append(env, GOALS_TAB, record);
-  if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' });
-  await saveNeed(env, record.goal_id, goal);
+  // A new goal_id has no rows on the side tabs yet.
+  if (goal.offer_help) await saveGoalRow(env, GOAL_EXTRAS_TAB, record.goal_id, { offer_help: 'yes' }, []);
+  await saveNeed(env, record.goal_id, goal, [], []);
   return { ok: true as const, result: contact.result, card: wallCard(record), wall_status: record.wall_status };
 }
 
@@ -178,18 +192,19 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
   const details: Record<string, string> = given(DETAIL_LIMITS);
   const questions: Record<string, string> = given(QUESTION_LIMITS);
   if (!Object.keys(details).length && !Object.keys(questions).length) return { ok: false as const, status: 400, error_code: 'missing_details' };
-  await prepareGoals(env);
+  const tabs = await readGoalTabs(env, [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB], [GOAL_EXTRAS_TAB, WANTS_TAB]);
   // Only the guest who sent the goal holds its submission_id (the wall never shows it), and the email must match too.
-  const row = await ownGoal(env, payload.email, submissionId);
+  const row = ownGoal(tabs[GOALS_TAB], payload.email, submissionId);
   if (!row) return { ok: false as const, status: 404, error_code: 'goal_not_found' };
-  if (Object.keys(details).length) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(row.record.goal_id), details);
-  if (Object.keys(questions).length) await saveGoalRow(env, WANTS_TAB, s(row.record.goal_id), questions);
+  if (Object.keys(details).length) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(row.record.goal_id), details, tabs[GOAL_EXTRAS_TAB]);
+  if (Object.keys(questions).length) await saveGoalRow(env, WANTS_TAB, s(row.record.goal_id), questions, tabs[WANTS_TAB]);
   const test = truthy(row.record.test);
+  const { contacts } = await batchReadPhysicalRows(env, ['contacts']);
   await upsertSiteFormContact(env, {
     email: s(row.record.email).toLowerCase(), name: s(row.record.name), host: s(row.record.host), form: GOALS_FORM, submission_id: submissionId,
     next_step: questions.next_step, pain_point: questions.pain_point, industry: questions.industry,
     work_or_school: details.work, linkedin: details.linkedin, instagram: details.instagram, personal_website: details.website
-  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '' });
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '', contacts });
   return { ok: true as const, result: 'details_saved' };
 }
 

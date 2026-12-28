@@ -491,4 +491,76 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   ok(!JSON.stringify(rowsOf('goals_2027_needs')).includes('TEST need'), 'clearing TEST entries takes a TEST need');
 }
 
+// Google allows 60 reads a minute for the whole site (28 Dec 2026: a rush made saves fail).
+{
+  world = freshWorld();
+  const sheetCalls = (from, method) => world.google.state.calls.slice(from).filter((c) => c.startsWith(`${method} /v4/spreadsheets/`));
+  const readsOf = async (act) => { const from = world.google.state.calls.length; const res = await act(); return [res, sheetCalls(from, 'GET').length]; };
+  await submit({ submission_id: 'cost_a', email: 'ada@example.com', need: 'A venue', need_public: true });
+  let [res, reads] = await readsOf(() => submit({ submission_id: 'cost_b', email: 'bea@example.com', need: 'A band', need_public: true, offer_help: true }));
+  eq([res.status, reads], [200, 1], 'a new member saving a goal, a need and an offer of help: one read');
+  [res, reads] = await readsOf(() => submit({ submission_id: 'cost_c', email: 'existing@example.com', need: 'A space' }));
+  eq([res.status, reads], [200, 1], 'an existing member saving a goal: one read');
+  [res, reads] = await readsOf(() => submit({ submission_id: 'cost_c', email: 'existing@example.com', need: 'A space' }));
+  eq([res.status, reads], [200, 1], 'the same goal sent again: one read');
+  const goalId = rowsOf('goals_2027').find((r) => r.submission_id === 'cost_a').goal_id;
+  [res, reads] = await readsOf(() => call('POST', '/api/intake/goals-2027', { kind: 'offer', submission_id: 'cost_offer', goal_id: goalId, ref: 'cost_b', email: 'bea@example.com' }));
+  eq([res.status, reads], [200, 1], 'an offer: one read');
+  [res, reads] = await readsOf(() => wall());
+  eq([res.status, reads, res.data.goals.length], [200, 1, 3], 'a wall read: one read');
+
+  // A tab somebody removed is put back and the save still lands.
+  delete world.google.state.tabs.goals_2027_needs;
+  eq((await submit({ submission_id: 'cost_d', email: 'dot@example.com', need: 'A grant' })).status, 200, 'a missing tab is made again');
+  ok(rowsOf('goals_2027_needs').some((r) => r.need === 'A grant'), 'and the need is in it');
+
+  // Passing 429s: waited out, a little longer each time, and one goal saved.
+  const realTimeout = globalThis.setTimeout;
+  const waits = [];
+  globalThis.setTimeout = (fn, ms, ...rest) => { waits.push(ms); return realTimeout(fn, 0, ...rest); };
+  try {
+    world.google.state.failReads = [429, 429];
+    eq((await submit({ submission_id: 'busy_a', email: 'eve@example.com' })).status, 200, 'a 429 then success saves the goal');
+    eq(rowsOf('goals_2027').filter((r) => r.submission_id === 'busy_a').length, 1, 'exactly one goal row');
+    eq(contactByEmail('eve@example.com').length, 1, 'and one contact');
+    ok(waits.length === 2 && waits[0] >= 1000 && waits[0] < 2000 && waits[1] >= 2000 && waits[1] < 3000, `the waits grow and are spread: ${waits}`);
+    ok(waits[0] !== 1000 || waits[1] !== 2000, 'the spread is random, so a burst does not return together');
+
+    // A 429 that lasts is an honest failure, and the waits fit well inside the site's 20 s.
+    waits.length = 0;
+    const from = world.google.state.calls.length;
+    const before = [rowsOf('goals_2027').length, rowsOf('contacts').length];
+    world.google.state.failReads = Array(20).fill(429);
+    const lost = await submit({ submission_id: 'busy_b', email: 'fay@example.com' });
+    world.google.state.failReads = [];
+    ok(lost.status === 429 && lost.data.ok === false && lost.data.error_code === 'SHEETS_BUSY', `a lasting 429 is a failure, never success: ${lost.status}`);
+    eq([rowsOf('goals_2027').length, rowsOf('contacts').length], before, 'nothing was written');
+    eq(sheetCalls(from, 'GET').length, 3, 'three tries and no more');
+    ok(waits.reduce((a, b) => a + b, 0) <= 5_000, `at most five seconds of waiting: ${waits}`);
+  } finally {
+    globalThis.setTimeout = realTimeout;
+  }
+
+  // A write Google refuses is never sent a second time.
+  let from = world.google.state.calls.length;
+  world.google.state.failWrites = [429];
+  eq((await submit({ submission_id: 'busy_c', email: 'gus@example.com' })).status, 429, 'a refused write is a failure');
+  eq(sheetCalls(from, 'POST').length, 1, 'sent once');
+
+  // A write whose answer does not show the row is not called saved.
+  const google = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    const res = await google(input, init);
+    if (!String(input).includes(':append')) return res;
+    const data = await res.json();
+    delete data.updates.updatedData;
+    return new Response(JSON.stringify(data), { status: res.status });
+  };
+  from = world.google.state.calls.length;
+  const unproven = await submit({ submission_id: 'busy_d', email: 'hal@example.com' });
+  globalThis.fetch = google;
+  ok(unproven.status >= 500 && unproven.data.ok === false, `no proof of the written row is a failure: ${unproven.status}`);
+  eq(sheetCalls(from, 'GET').length, 1, 'and it costs no extra read');
+}
+
 console.log(`goals-2027: ${checks} checks passed`);
