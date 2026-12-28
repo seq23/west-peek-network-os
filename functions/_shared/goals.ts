@@ -235,7 +235,9 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
 export async function setWallStatus(env: CommunityEnv, goalId: string, status: 'shown' | 'hidden'): Promise<'changed' | 'gone' | 'unconfirmed'> {
   await prepareGoals(env);
   if (!goalId) return 'gone';
-  const stamp = new Date().toISOString();
+  // Six digits past the milliseconds: no other write, ours or anyone's, carries the same time.
+  const tail = String(crypto.getRandomValues(new Uint32Array(1))[0] % 1_000_000).padStart(6, '0');
+  const stamp = new Date().toISOString().replace('Z', `${tail}Z`);
   const cells = (record: Row) => ({ wall_status: s(record.wall_status), updated_at: s(record.updated_at) });
   // A row apart from those two cells, to know it again wherever it has slid to.
   const identity = (record: Row) => JSON.stringify({ ...record, wall_status: '', updated_at: '' });

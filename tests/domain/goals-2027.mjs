@@ -698,6 +698,21 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   onWrite(() => new Response('{}', { status: 500 }), { from: 2, times: Infinity });
   eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'both copies, one write');
   eq(rowsOf('goals_2027').filter((r) => r.goal === 'Learn to swim').map((r) => r.wall_status), ['hidden', 'hidden'], 'neither copy is left public');
+
+  // A save in the same millisecond as a hide carries the same plain time: it is not this call's write.
+  const RealDate = globalThis.Date;
+  const at = RealDate.now();
+  globalThis.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [at])); }
+    static now() { return at; }
+  };
+  try {
+    await three();
+    eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'a hide in the same millisecond as another goal\'s save lands');
+    eq((await set('goal_nope', 'hidden')).status, 404, 'and an unknown goal is still not found');
+  } finally {
+    globalThis.Date = RealDate;
+  }
 }
 
 console.log(`goals-2027: ${checks} checks passed`);
