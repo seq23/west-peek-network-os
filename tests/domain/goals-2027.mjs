@@ -661,8 +661,8 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
 }
 
 // Hide and put-back add a line to their own tab, so rows that move (Remove a person, Clear test entries, a
-// hand delete or sort) cannot put a hide on the wrong goal. A hide also marks that goal's one wall_status
-// cell, so an emptied actions tab still hides it (review, 28 Dec 2026).
+// hand delete or sort) cannot put a hide on the wrong goal. A hide also adds a marker row for that goal to
+// the goals tab, so an emptied actions tab still hides it (reviews, 28 Dec 2026).
 {
   const three = async () => {
     world = freshWorld();
@@ -693,12 +693,10 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   const sent = await writes(async () => {
     eq((await set(idOf('Learn to swim'), 'hidden')).status, 200, 'hide');
   });
-  const column = HEAD.goals_2027.indexOf('wall_status');
-  const cell = `${String.fromCharCode(65 + column)}3`;
-  eq([sent.length, sent[0].includes(`values/goals_2027!${cell}:${cell}?`), sent[0].endsWith('{"values":[["hidden"]]}'), sent[1].includes('values/goals_2027_actions!A:A:append')], [2, true, true, true], 'two writes: the one cell, then a line');
-  const expected = JSON.parse(goalsBefore);
-  expected[2][column] = 'hidden';
-  eq(tab('goals_2027'), expected, 'and no other cell of any goal row changes');
+  eq([sent.length, sent[0].includes('values/goals_2027!A:A:append'), sent[1].includes('values/goals_2027_actions!A:A:append')], [2, true, true], 'two writes, both added rows: the marker, then a line');
+  eq(tab('goals_2027').slice(0, -1), JSON.parse(goalsBefore), 'no cell of any goal row changes');
+  const marker = rowsOf('goals_2027').at(-1);
+  eq([Object.keys(marker).filter((k) => marker[k]).sort(), marker.goal_id, marker.wall_status], [['created_at', 'goal_id', 'updated_at', 'wall_status'], idOf('Learn to swim'), 'hidden'], 'the marker says nothing about the person');
   const [first] = rowsOf('goals_2027_actions');
   eq([first.goal_id, first.action, first.by, Number.isNaN(Date.parse(first.at))], [idOf('Learn to swim'), 'hidden', 'partner@example.com', false], 'goal, action, partner and time');
   eq(await onWall(), ['Open a studio', 'Run a race'], 'off the public wall');
@@ -822,9 +820,11 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   await fill();
   tab('goals_2027').push([...tab('goals_2027')[2]]);
   eq((await set('Learn to swim', 'hidden')).status, 200, 'hide a doubled goal');
-  eq(tab('goals_2027').filter((r) => r[column] === 'hidden').length, 2, 'both its rows are marked');
+  eq(tab('goals_2027').filter((r) => r[column] === 'hidden').length, 1, 'one marker speaks for both');
+  wipe();
+  eq(await onWall(), ['Open a studio', 'Run a race'], 'and still does with the lines gone');
 
-  // The cell write fails: not done, no line, and the button is still there to press again.
+  // The marker write fails: not done, no line, and the button is still there to press again.
   await fill();
   world.google.state.failWrites.push(500);
   let res = await set('Learn to swim', 'hidden');
@@ -832,26 +832,56 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   eq((await listed())['Learn to swim'], 'shown', 'the list still offers to take it off');
   eq((await set('Learn to swim', 'hidden')).status, 200, 'pressing again works');
 
-  // The cell is written and the line fails: hidden anyway, and not reported as done.
+  // The marker is written and the line fails: hidden anyway, and not reported as done.
   await fill();
   world.google.state.failWrites.push(0, 500);
   res = await set('Learn to swim', 'hidden');
   eq([res.status, res.data.error_code, rowsOf('goals_2027_actions').length], [409, 'WALL_UNCONFIRMED', 0], 'the line failed');
-  eq(await onWall(), ['Open a studio', 'Run a race'], 'the cell alone hides it');
+  eq(await onWall(), ['Open a studio', 'Run a race'], 'the marker alone hides it');
 
-  // A row above is deleted between the read and the cell write: another goal may be hidden, none shown.
+  // A row above is deleted between the read and the first write: the hide stays on its own goal.
   await fill();
   const real = world.google.fetch;
+  let moved = false;
   globalThis.fetch = async (input, init = {}) => {
-    if (init.method === 'PUT') tab('goals_2027').splice(1, 1);
+    if (!moved && String(input.url || input).includes('sheets.googleapis.com') && (init.method || 'GET') !== 'GET') {
+      moved = true;
+      tab('goals_2027').splice(1, 1);
+    }
     return real(input, init);
   };
   res = await set('Learn to swim', 'hidden');
   globalThis.fetch = real;
-  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'the cell landed elsewhere, so it is not reported as done');
-  eq(await onWall(), [], 'the goal is hidden by its line and the neighbour by the stray cell');
+  eq([moved, res.status], [true, 200], 'hidden, with a row moved under the press');
+  eq(await onWall(), ['Open a studio'], 'and the neighbour is still on the wall');
   wipe();
-  ok((await onWall()).length <= 1, 'and nothing hidden by a press is lost but the one whose row moved');
+  eq(await onWall(), ['Open a studio'], 'also with the lines gone');
+
+  // The goal itself is deleted during the press: not reported as hidden.
+  await fill();
+  const fresh = world.google.fetch;
+  globalThis.fetch = async (input, init = {}) => {
+    if (String(input).includes('goals_2027_actions') && init.method === 'POST') tab('goals_2027').splice(2, 1);
+    return fresh(input, init);
+  };
+  res = await set('Learn to swim', 'hidden');
+  globalThis.fetch = fresh;
+  eq([res.status, res.data.error_code], [409, 'WALL_UNCONFIRMED'], 'a goal that is gone is not reported as done');
+  eq((await onWall()).includes('Learn to swim'), false, 'and its marker brings nothing back');
+  eq((await set('Run a race', 'hidden')).status, 200, 'other goals are still hidden as usual');
+
+  // Deletes take a goal's marker with it, count goals not markers, and do not ask anyone to check one.
+  for (const action of [{ action: 'remove_person', email: 'mid_1@example.com', confirm: 'mid_1@example.com' }, { action: 'clear_test' }]) {
+    world = freshWorld();
+    await submit({ submission_id: 'mid_1', email: 'mid_1@example.com', goal: 'Learn to swim', test: true });
+    await submit({ submission_id: 'low_1', email: 'low_1@example.com', goal: 'Open a studio' });
+    await set('Learn to swim', 'hidden');
+    await set('Open a studio', 'hidden');
+    const other = idOf('Open a studio');
+    const done = await op('POST', '/api/community/admin', action);
+    eq([done.status, done.data.deleted.goals_2027, done.data.kept], [200, 1, []], `${action.action}: one goal, nothing to check by hand`);
+    eq(rowsOf('goals_2027').map((r) => r.goal_id), [other, other], `${action.action}: the other goal and its marker stay`);
+  }
 
   // Partners' presses come out of the same 60 reads a minute as the guests' goals.
   await fill();

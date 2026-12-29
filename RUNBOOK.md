@@ -96,16 +96,18 @@ sheet app".
   has their `contact_id` (there can be several, and an older one may carry an older email).
 - **Hide and put back add a line (28 Dec 2026):** each press appends one row to `goals_2027_actions` (`goal_id`,
   `action` hidden or shown, `at`, `by`). The newest line for a goal, by `at`, wins, so rows moving or a sorted tab do
-  not change which line counts (the hide's one cell write, next point, is still by row position). A tie, an action other than `shown`, or a hidden line with no readable time reads as hidden. A goal
-  with no line keeps what its own `wall_status` cell says.
-- **A hide also writes `hidden` into that goal's `wall_status` cell**, before the line, so a goal stays off the wall
-  even if the actions tab is emptied or its lines are lost. It is the only cell the app writes on a goal row, and only
-  ever `hidden`: if rows move in the middle of a press it can hide another goal, never show one, and the press says it
-  could not be confirmed (check the list, and put back any goal hidden by mistake). A put back adds a line only, so the
-  cell goes on saying `hidden` and the line outranks it: typing in the cell of a goal that has a line changes nothing,
-  press the button. If the lines are lost, a goal that had been put back is hidden again until someone presses put back.
-- **Hides made before this version have no cell.** Once, after this version is live, type `hidden` in the `wall_status`
-  cell of each goal whose newest line is `hidden` (or put it back and take it off again).
+  not change which line counts. A tie, an action other than `shown`, or a hidden line with no readable time reads as hidden. A goal
+  with no line keeps what its rows' `wall_status` cells say (one `hidden` row of its `goal_id` is enough).
+- **A hide also adds a marker row to `goals_2027`**, before the line: the `goal_id`, `wall_status` `hidden`, the
+  times, and `test` for a TEST goal. Nothing about the person, and it is not a goal (never listed or counted), so a goal
+  stays off the wall even if the actions tab is emptied or its lines are lost. No cell of a goal row is written, so rows
+  moving during a press cannot hide another goal. One marker per goal; Remove a person and Clear TEST entries take it
+  with the goal. A put back adds a line only, so the marker goes on saying `hidden` and the line outranks it: typing in
+  a cell of a goal that has a line changes nothing, press the button. If the lines are lost, a goal that had been put
+  back is hidden again until someone presses put back. Removing a goal by hand: its marker may be left, and shows nowhere.
+- **A hide pressed while the first version of this tab was live (28 Dec 2026, from #54 until #55) has only its line.**
+  Once, type `hidden` in the `wall_status` cell of each goal whose newest line is `hidden` and that has no `hidden` cell
+  or marker (or put it back and take it off again).
 - **`goals_2027_actions` is added by hand, once:** row 1 is `action_id, goal_id, offer_id, action, at, by,
   proof_run_id, proof_test_id, proof_fixture, proof_status, proof_created_at, proof_expires_at, proof_cleaned_at,
   proof_cleanup_run_id`. No page load creates it (an admin sheet maintenance run would). While it is missing or its
@@ -113,8 +115,9 @@ sheet app".
   refused, and new goals are still saved. **Never delete or clear rows in it:** the lines are the record of every put
   back and Matched mark, and of who pressed what.
 - **Before rolling the app back** to a version from before this tab: it reads only the `wall_status` cells. Hides
-  made by this version are already in them. Clear that cell (or type `shown`) on each goal whose newest line is
-  `shown`, or it will be off the wall under the old version.
+  made by this version are already in them (a marker row hides its goal there too, and shows as a blank card on the
+  partners' list). On each goal whose newest line is `shown`, delete its marker row and clear any `hidden` cell (or
+  type `shown`), or it will be off the wall under the old version.
 - **Questions:** what would help most, and how they could help (`wants`, `ways`); then next step, pain point, industry
   (`goals_2027_wants`) and work, LinkedIn, Instagram, website (`goals_2027_extras`).
 - **An offer of help is one tap.** The helper is named by their own goal's reference and email, never by typed fields.
