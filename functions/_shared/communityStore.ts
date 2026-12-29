@@ -230,7 +230,7 @@ async function deleteMatching(env: RuntimeEnv, pick: Pick) {
     out.goals_2027_needs = gone('goals_2027_needs').length;
     out.goals_2027_help_offers = gone('goals_2027_help_offers').length;
   }
-  if (goalIds.size || pick.goalRow) out.goals_2027 = gone('goals_2027').length;
+  if (goalIds.size || pick.goalRow) out.goals_2027 = gone('goals_2027').filter((row) => !isHideMarker(row.record)).length;
   if (contactIds.size) out.contacts = gone('contacts').length;
   if (formIds.size) out.forms = answers('forms');
 
@@ -303,6 +303,9 @@ function pickGoals(goals: Physical[], theirs: (record: Row) => boolean | null) {
   return { shared, goalIds: [...own], goalRow };
 }
 
+/** What a hide adds to goals_2027: the goal_id and 'hidden', nothing about the person. It is not a goal. */
+export const isHideMarker = (record: Row) => s(record.wall_status) === 'hidden' && !['submission_id', 'email', 'name', 'goal'].some((key) => s(record[key]));
+
 /** The goal rows a delete kept because nothing proves whose they are, named for a hand check. */
 function keptForHandCheck(tabs: TabRows, shared: Set<string>, noOwner?: (tab: SheetTab, record: Record<string, string>) => boolean) {
   return GOAL_TABS_2027.flatMap((tab) => (tabs[tab] || [])
@@ -329,7 +332,7 @@ export async function removePerson(env: RuntimeEnv, email: string) {
     responseRow: from, gtRow: from
   });
   // No email, or (on a side tab) no goal_id: it cannot be told whose the row is, so it stays.
-  const noOwner = (tab: SheetTab, record: Record<string, string>) => (tab === 'goals_2027' ? !s(record.email)
+  const noOwner = (tab: SheetTab, record: Record<string, string>) => (tab === 'goals_2027' ? !s(record.email) && !isHideMarker(record)
     : !s(record.goal_id) && !s(record.helper_email));
   return { ...out, kept: [...spared, ...keptForHandCheck(snapshot, shared, noOwner)] };
 }

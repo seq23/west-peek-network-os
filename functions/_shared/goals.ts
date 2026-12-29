@@ -8,9 +8,9 @@
  * The public wall only ever gets the goal, the role and the city, never a name, an email or a record.
  */
 import { s, truthy, latestById } from './community';
-import { append, type CommunityEnv, type Physical } from './communityStore';
+import { append, type CommunityEnv, type Physical, isHideMarker } from './communityStore';
 import { clearMemberCountCache } from './memberCountCache';
-import { batchReadPhysicalRows, createMissingTabs, updateCell, type SheetTab } from './sheets';
+import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
 import { upsertSiteFormContact } from './siteFormIntake';
 
@@ -79,7 +79,7 @@ function newest(lines: Row[], keyOf: (line: Row) => string, on: string) {
     if (!key) continue;
     const isOn = s(line.action) === on;
     const time = lineTime(line);
-    // An "on" line with no readable time is no line at all: it must not lift a hide kept in the goal's own cell.
+    // An "on" line with no readable time is no line at all: it must not lift a hide kept in the goals tab.
     if (isOn && Number.isNaN(time)) continue;
     const at = Number.isNaN(time) ? Infinity : time;
     const seen = latest.get(key);
@@ -108,18 +108,20 @@ export const lineAfter = (lines: Row[]) => new Date(Math.max(Date.now(), ...line
 export const byGoal = (records: Row[]) => new Map(latestById(records, 'goal_id').map((record) => [s(record.goal_id), record]));
 
 /** One row per goal, with where it stands now: every reader of wall_status comes through here. A goal with no
- *  line keeps its own cell, so a goal hidden before the actions tab stays hidden. Two saves of one submission
- *  at the same moment leave two rows with one goal_id, and a hidden copy speaks for both. A row with no
- *  goal_id is not a goal (blanked or half typed). */
+ *  line keeps what its rows say, so a goal hidden before the actions tab stays hidden. One 'hidden' row of a
+ *  goal_id (a hide's marker, or one of two rows left by a double save) speaks for the goal. A row with no
+ *  goal_id is not a goal (blanked or half typed), and neither is a marker. */
 export function onePerGoal(records: Row[], actions: Row[]) {
   const byId = new Map<string, Row>();
+  const hidden = new Set<string>();
   for (const record of records) {
     const id = s(record.goal_id);
-    if (id && (!byId.has(id) || s(record.wall_status) === 'hidden')) byId.set(id, record);
+    if (s(record.wall_status) === 'hidden') hidden.add(id);
+    if (id && !isHideMarker(record) && (!byId.has(id) || s(record.wall_status) === 'hidden')) byId.set(id, record);
   }
   const latest = wallActions(actions);
   return [...byId].map(([id, record]) => {
-    const now = latest.get(id);
+    const now = latest.get(id) || (hidden.has(id) ? 'hidden' : undefined);
     return now ? { ...record, wall_status: now } : record;
   });
 }
@@ -304,9 +306,9 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
 }
 
 /**
- * Put a goal on the wall or take it off: one line added to the actions tab. A hide is also written into that
- * goal's own wall_status cell, first, so an emptied actions tab still hides it. Only ever 'hidden', and only
- * that cell: if rows move in between, the write can hide another goal, never show one.
+ * Put a goal on the wall or take it off: one line added to the actions tab. A hide also adds a marker row to
+ * the goals tab, first, so an emptied actions tab still hides it. Both are added rows, never a write to a row
+ * number: rows that move in between cannot put the hide on another goal.
  * 'changed' only when a fresh read says so. A failure before any write throws (nothing changed); after that
  * it is 'unconfirmed'.
  */
@@ -319,15 +321,22 @@ export async function setWallStatus(env: CommunityEnv, goalId: string, status: '
     return { rows, sheet: tabs[GOALS_TAB].map((r) => r.record), lines: tabs[ACTIONS_TAB].map((r) => r.record) };
   };
   const before = await read();
-  if (!before.rows.length && !(await typedGoals(before.sheet, [])).some((r) => r.goal_id === goalId)) return 'gone';
+  const goals = (rows: typeof before.rows) => rows.filter((r) => !isHideMarker(r.record));
+  const isHidden = (rows: typeof before.rows) => rows.some((r) => s(r.record.wall_status) === 'hidden');
+  const found = goals(before.rows);
+  if (!found.length && !(await typedGoals(before.sheet, [])).some((r) => r.goal_id === goalId)) return 'gone';
   const at = lineAfter(before.lines.filter((l) => s(l.goal_id) === goalId && !s(l.offer_id)));
   try {
-    if (status === 'hidden') {
-      for (const row of before.rows) if (s(row.record.wall_status) !== 'hidden') await updateCell(env, GOALS_TAB, row.rowNumber, 'wall_status', 'hidden');
+    // A typed row has no goal_id to mark: its line alone hides it.
+    if (status === 'hidden' && found.length && !isHidden(before.rows)) {
+      const now = new Date().toISOString();
+      // `test` goes with it, so Clear TEST entries takes the marker with its goal.
+      await append(env, GOALS_TAB, { goal_id: goalId, created_at: now, updated_at: now, wall_status: 'hidden', test: s(found[0].record.test) });
     }
     await append(env, ACTIONS_TAB, { action_id: `act_${crypto.randomUUID()}`, goal_id: goalId, action: status, at, by });
     const after = await read();
-    const marked = status === 'shown' || after.rows.every((r) => s(r.record.wall_status) === 'hidden');
+    // A goal deleted during the press is not reported as hidden.
+    const marked = status === 'shown' || !found.length || (goals(after.rows).length > 0 && isHidden(after.rows));
     if (marked && wallActions(after.lines).get(goalId) === status) return 'changed';
   } catch (error) {
     console.error('wall status', JSON.stringify({ goalId, detail: String(error).slice(0, 300) }));
