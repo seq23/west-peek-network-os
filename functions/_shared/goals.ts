@@ -12,7 +12,7 @@ import { append, type CommunityEnv, type Physical, isHideMarker } from './commun
 import { clearMemberCountCache } from './memberCountCache';
 import { batchReadPhysicalRows, createMissingTabs, type SheetTab } from './sheets';
 import { GOAL_WALL_TAG } from './introScoring';
-import { upsertSiteFormContact } from './siteFormIntake';
+import { CONTACT_MATCH_ONLY, upsertSiteFormContact } from './siteFormIntake';
 
 export const GOALS_TAB = 'goals_2027';
 // A tab of its own: a tab's header row is checked exactly, so goals_2027's never changes.
@@ -192,14 +192,14 @@ const unreadable = (error: unknown) => /^SHEETS_SCHEMA_MISMATCH|^Google Sheets b
 /** Every tab one step looks at, in ONE read (Google allows 60 reads a minute). The goal tabs are made
  *  only when that read finds one missing or blank, so an ordinary save spends nothing on checking. */
 /** `spare` names side tabs that must never cost a member their own row: one whose header was changed
- *  is read as empty, and writing to it still fails. */
+ *  is read as empty, and writing to it still fails. `contacts` is only ever its match columns. */
 export async function readGoalTabs(env: CommunityEnv, tabs: readonly SheetTab[], spare: readonly SheetTab[] = []) {
   try {
-    return await batchReadPhysicalRows(env, tabs);
+    return await batchReadPhysicalRows(env, tabs, [], CONTACT_MATCH_ONLY);
   } catch (error) {
     if (!unreadable(error)) throw error;
     await createMissingTabs(env, GOALS_TABS, { recheck: true });
-    return batchReadPhysicalRows(env, tabs, spare);
+    return batchReadPhysicalRows(env, tabs, spare, CONTACT_MATCH_ONLY);
   }
 }
 
@@ -239,7 +239,7 @@ export async function saveGoal(env: CommunityEnv, payload: Row, submissionId: st
   let tabs: Awaited<ReturnType<typeof batchReadPhysicalRows>>;
   let actions: Physical[] | null = null;
   try {
-    tabs = await batchReadPhysicalRows(env, [...list, ACTIONS_TAB]);
+    tabs = await batchReadPhysicalRows(env, [...list, ACTIONS_TAB], [], CONTACT_MATCH_ONLY);
     actions = tabs[ACTIONS_TAB];
   } catch (error) {
     if (!unreadable(error)) throw error;
@@ -289,19 +289,18 @@ export async function saveGoalDetails(env: CommunityEnv, payload: Row, submissio
   const details: Record<string, string> = given(DETAIL_LIMITS);
   const questions: Record<string, string> = given(QUESTION_LIMITS);
   if (!Object.keys(details).length && !Object.keys(questions).length) return { ok: false as const, status: 400, error_code: 'missing_details' };
-  const tabs = await readGoalTabs(env, [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB], [GOAL_EXTRAS_TAB, WANTS_TAB]);
+  const tabs = await readGoalTabs(env, [GOALS_TAB, GOAL_EXTRAS_TAB, WANTS_TAB, 'contacts'], [GOAL_EXTRAS_TAB, WANTS_TAB]);
   // Only the guest who sent the goal holds its submission_id (the wall never shows it), and the email must match too.
   const row = ownGoal(tabs[GOALS_TAB], payload.email, submissionId);
   if (!row) return { ok: false as const, status: 404, error_code: 'goal_not_found' };
   if (Object.keys(details).length) await saveGoalRow(env, GOAL_EXTRAS_TAB, s(row.record.goal_id), details, tabs[GOAL_EXTRAS_TAB]);
   if (Object.keys(questions).length) await saveGoalRow(env, WANTS_TAB, s(row.record.goal_id), questions, tabs[WANTS_TAB]);
   const test = truthy(row.record.test);
-  const { contacts } = await batchReadPhysicalRows(env, ['contacts']);
   await upsertSiteFormContact(env, {
     email: s(row.record.email).toLowerCase(), name: s(row.record.name), host: s(row.record.host), form: GOALS_FORM, submission_id: submissionId,
     next_step: questions.next_step, pain_point: questions.pain_point, industry: questions.industry,
     work_or_school: details.work, linkedin: details.linkedin, instagram: details.instagram, personal_website: details.website
-  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '', contacts });
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '', contacts: tabs.contacts });
   return { ok: true as const, result: 'details_saved' };
 }
 

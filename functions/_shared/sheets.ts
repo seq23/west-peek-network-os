@@ -468,19 +468,34 @@ export async function compactBlankPhysicalRows(env: RuntimeEnv, tab: SheetTab) {
   return { deleted: blankRows.length, remaining_nonblank_rows: nonBlankRows.size, row_count_before: rowCount, row_count_after: rowCount - blankRows.length };
 }
 
-/** Several whole tabs in ONE read, each record with its physical row number. Every header row is checked. */
-export async function batchReadPhysicalRows(env: RuntimeEnv, tabs: readonly SheetTab[], spare: readonly SheetTab[] = []) {
+/** Several tabs in ONE read, each record with its physical row number. Every header row is checked.
+ * A tab named in `only` is read as its header row and those columns, never whole (its records hold
+ * just those); every other tab is read whole. */
+export async function batchReadPhysicalRows(env: RuntimeEnv, tabs: readonly SheetTab[], spare: readonly SheetTab[] = [], only: Partial<Record<SheetTab, readonly string[]>> = {}) {
   assertSheetsConfigured(env);
   const token = await getServiceAccountToken(env);
   const params = new URLSearchParams();
-  for (const tab of tabs) params.append('ranges', `${tab}!A:ZZ`);
+  for (const tab of tabs) {
+    const columns = only[tab];
+    if (!columns) { params.append('ranges', `${tab}!A:ZZ`); continue; }
+    params.append('ranges', `${tab}!A1:ZZ1`);
+    for (const column of columns) {
+      const index = (TAB_HEADERS[tab] as readonly string[]).indexOf(column);
+      if (index < 0) throw new Error(`SHEETS_ROW_MAPPING_FAILED:${tab}:unknown_column:${column}`);
+      const letter = columnName(index + 1);
+      params.append('ranges', `${tab}!${letter}2:${letter}`);
+    }
+  }
   const response = await sheetsFetch(env, token, `values:batchGet?${params.toString()}`);
   if (!response.ok) throw new Error(`Google Sheets batch read failed: ${response.status} ${await response.text()}`);
   const payload = await response.json() as { valueRanges?: Array<{ range?: string; values?: string[][] }> };
   const out: Partial<Record<SheetTab, Array<{ rowNumber: number; record: Record<string, string> }>>> = {};
-  for (let index = 0; index < tabs.length; index += 1) {
-    const tab = tabs[index];
-    const [header = [], ...rows] = payload.valueRanges?.[index]?.values || [];
+  let next = 0;
+  for (const tab of tabs) {
+    const columns = only[tab];
+    // Answers come back in the order asked: a whole tab is one, a projected tab its header and columns.
+    const ranges = payload.valueRanges?.slice(next, next += columns ? columns.length + 1 : 1) || [];
+    const [header = [], ...rows] = ranges[0]?.values || [];
     try {
       assertHeaderArray(tab, header);
     } catch (error) {
@@ -492,7 +507,17 @@ export async function batchReadPhysicalRows(env: RuntimeEnv, tabs: readonly Shee
     }
     // Checked just now: the writes that follow need no header read of their own.
     recentlyValidatedHeaders.set(`${env.GOOGLE_SHEET_ID}:${tab}`, Date.now());
-    out[tab] = rows.map((row, at) => ({ rowNumber: at + 2, record: rowToObject(header, row) }));
+    if (!columns) {
+      out[tab] = rows.map((row, at) => ({ rowNumber: at + 2, record: rowToObject(header, row) }));
+      continue;
+    }
+    if (ranges.length !== columns.length + 1) throw new Error(`SHEETS_READBACK_STALE:${tab}:column_ranges`);
+    const cells = ranges.slice(1).map((range) => range.values || []);
+    const length = Math.max(0, ...cells.map((column) => column.length));
+    out[tab] = Array.from({ length }, (_, at) => ({
+      rowNumber: at + 2,
+      record: Object.fromEntries(columns.map((column, k) => [column, String(cells[k][at]?.[0] ?? '')])) as Record<string, string>
+    }));
   }
   return out as Record<SheetTab, Array<{ rowNumber: number; record: Record<string, string> }>>;
 }
