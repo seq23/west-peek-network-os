@@ -28,16 +28,15 @@ export async function saveWants(env: CommunityEnv, payload: Row, submissionId: s
   const wants = picked(payload.wants, WANTS);
   const ways = picked(payload.ways, WAYS);
   if (!wants.length && !ways.length) return refuse(400, 'missing_wants');
-  const tabs = await readGoalTabs(env, [GOALS_TAB, WANTS_TAB]);
+  const tabs = await readGoalTabs(env, [GOALS_TAB, WANTS_TAB, 'contacts']);
   const goal = ownGoal(tabs[GOALS_TAB], payload.email, submissionId);
   if (!goal) return refuse(404, 'goal_not_found');
   await saveGoalRow(env, WANTS_TAB, s(goal.record.goal_id), { wants: wants.join(','), ways: ways.join(',') }, tabs[WANTS_TAB]);
   const test = truthy(goal.record.test);
-  const { contacts } = await batchReadPhysicalRows(env, ['contacts']);
   await upsertSiteFormContact(env, {
     email: s(goal.record.email), name: s(goal.record.name), host: s(goal.record.host), form: GOALS_FORM, submission_id: submissionId,
     what_would_help: labels(wants.join(','), WANTS).join(', ') || undefined, how_they_can_help: labels(ways.join(','), WAYS).join(', ') || undefined
-  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '', contacts });
+  }, { isProof: false, runId: '', testId: '' }, { newContactTags: [...(test ? ['TEST'] : []), 'no-intros'], onlyUpdateTagged: test ? 'TEST' : '', contacts: tabs.contacts });
   return { ok: true as const, result: 'wants_saved' };
 }
 

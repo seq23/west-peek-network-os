@@ -533,8 +533,9 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   await submit({ submission_id: 'cost_a', email: 'ada@example.com', need: 'A venue', need_public: true });
   let [res, reads] = await readsOf(() => submit({ submission_id: 'cost_b', email: 'bea@example.com', need: 'A band', need_public: true, offer_help: true }));
   eq([res.status, reads], [200, 1], 'a new member saving a goal, a need and an offer of help: one read');
+  // A member already on file costs one more: their own row, and nobody else's (#22: never the whole tab).
   [res, reads] = await readsOf(() => submit({ submission_id: 'cost_c', email: 'existing@example.com', need: 'A space' }));
-  eq([res.status, reads], [200, 1], 'an existing member saving a goal: one read');
+  eq([res.status, reads], [200, 2], 'an existing member saving a goal: the shared read and their row');
   [res, reads] = await readsOf(() => submit({ submission_id: 'cost_c', email: 'existing@example.com', need: 'A space' }));
   eq([res.status, reads], [200, 1], 'the same goal sent again: one read');
   const goalId = rowsOf('goals_2027').find((r) => r.submission_id === 'cost_a').goal_id;
@@ -595,6 +596,49 @@ const wall = (query = '') => call('GET', `/api/intake/goals-2027${query}`);
   globalThis.fetch = google;
   ok(unproven.status >= 500 && unproven.data.ok === false, `no proof of the written row is a failure: ${unproven.status}`);
   eq(sheetCalls(from, 'GET').length, 1, 'and it costs no extra read');
+}
+
+// The contacts tab is thousands of rows: reading it whole lost 79 website submissions (#22). No save reads it
+// whole. They read the columns that match an email and, for a member on file, that one row.
+{
+  world = freshWorld();
+  await submit({ submission_id: 'first', email: 'ada@example.com' });
+  const read = async (act) => {
+    const real = globalThis.fetch;
+    const ranges = [];
+    globalThis.fetch = async (input, init = {}) => {
+      const url = new URL(String(input.url || input));
+      if ((init.method || 'GET') === 'GET' && url.host === 'sheets.googleapis.com') {
+        const asked = url.searchParams.getAll('ranges');
+        ranges.push(...(asked.length ? asked : [decodeURIComponent(url.pathname.split('/values/')[1] || '')]));
+      }
+      return real(input, init);
+    };
+    const res = await act();
+    globalThis.fetch = real;
+    eq(res.status, 200, 'saved');
+    return ranges.filter((r) => r.startsWith('contacts!'));
+  };
+  const columns = (ranges) => ranges.filter((r) => /^contacts!([A-Z]+)2:\1$/.test(r)).length;
+  const rowReads = (ranges) => ranges.filter((r) => /^contacts!A(\d+):ZZ\1$/.test(r) && r !== 'contacts!A1:ZZ1');
+  for (const [what, onFile, act] of [
+    ['a new member', false, () => submit({ submission_id: 'new', email: 'new@example.com' })],
+    ['a member on file', true, () => submit({ submission_id: 'old', email: 'existing@example.com' })],
+    ['"Tell us more"', true, () => call('POST', '/api/intake/goals-2027', { kind: 'details', submission_id: 'first', email: 'ada@example.com', work: 'A studio' })],
+    ['"what would help"', true, () => call('POST', '/api/intake/goals-2027', { kind: 'wants', submission_id: 'first', email: 'ada@example.com', wants: ['dinner'] })]
+  ]) {
+    const ranges = await read(act);
+    ok(!ranges.includes('contacts!A:ZZ'), `${what}: the contacts tab is not read whole (${ranges})`);
+    eq([columns(ranges), rowReads(ranges).length], [6, onFile ? 1 : 0], `${what}: six match columns, and a row only for a match`);
+  }
+  ok(contactByEmail('ada@example.com')[0].context_summary.includes('work_or_school: A studio'), 'the answers still reach their record');
+
+  // A row removed above between the two reads: refused, never a copy of somebody else's record.
+  const before = rowsOf('contacts').length;
+  world.google.state.hooks.push({ on: (method, path) => method === 'GET' && /values\/contacts!A\d+:ZZ\d+$/.test(path), before: () => { world.google.state.tabs.contacts.splice(1, 1); } });
+  const moved = await submit({ submission_id: 'moved', email: 'ada@example.com' });
+  ok(moved.status >= 500 && moved.data.ok === false, `a moved row is a failure: ${moved.status}`);
+  eq(rowsOf('contacts').length, before - 1, 'and no contact row is added');
 }
 
 // Two saves of one submission at the same moment leave two rows with one goal_id (review, 28 Dec 2026).

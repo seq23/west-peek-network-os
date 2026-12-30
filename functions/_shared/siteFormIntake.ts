@@ -13,6 +13,8 @@ export interface SiteFormIntakeEnv extends SiteFormEnv, RuntimeEnv {}
 
 /** The columns that decide whether a contact already owns this email (proof rows kept apart). */
 const CONTACT_MATCH_COLUMNS = ['contact_id', 'email', 'proof_fixture', 'proof_run_id', 'updated_at', 'created_at'] as const;
+/** For batchReadPhysicalRows: `contacts` as those columns, in the same read as a caller's other tabs. */
+export const CONTACT_MATCH_ONLY = { contacts: CONTACT_MATCH_COLUMNS };
 
 type ContactRow = { rowNumber: number; record: Record<string, string> };
 
@@ -49,14 +51,14 @@ export async function upsertSiteFormContact(
   proof: ProofContext,
   // newContactTags: added only when this call creates the contact. onlyUpdateTagged: an existing
   // contact without this tag is left exactly as it is (a TEST submission never rewrites a real record).
-  // contacts: the whole tab, read by the caller a moment ago in the same read as its other tabs.
+  // contacts: the match columns (CONTACT_MATCH_ONLY), read by the caller in the same read as its other tabs.
   options: { newContactTags?: string[]; onlyUpdateTagged?: string; contacts?: Array<{ rowNumber: number; record: Record<string, string> }> } = {}
 ) {
   const email = text(payload.email).toLowerCase();
-  // Six columns rather than the whole tab, unless the caller already holds it.
+  // Six columns rather than the whole tab, unless the caller already holds them.
   const match = options.contacts ? contactNow(options.contacts, email, proof) : await findSiteFormContact(env, email, proof);
   if (match) {
-    const record = options.contacts ? match.record : await readRowRecord(env, 'contacts', match.rowNumber);
+    const record = await readRowRecord(env, 'contacts', match.rowNumber);
     // The row moved between the two reads (a row deleted above it): refuse rather than copy
     // someone else's contact; the caller answers 503 and the site alarms sheet_failed. Compared with
     // the row that was chosen, never with the submitted email: the chosen row may carry a newer one.

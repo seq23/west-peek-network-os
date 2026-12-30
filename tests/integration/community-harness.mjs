@@ -106,7 +106,7 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
     const [name, cells = ''] = range.split('!');
     const tab = name.replace(/^'(.*)'$/, '$1');
     const m = cells.match(/^([A-Z]*)(\d*):([A-Z]*)(\d*)$/);
-    return { tab, startRow: m && m[2] ? Number(m[2]) : 1, endRow: m && m[4] ? Number(m[4]) : Infinity, startCol: m && m[1] ? colIndex(m[1]) : 1 };
+    return { tab, startRow: m && m[2] ? Number(m[2]) : 1, endRow: m && m[4] ? Number(m[4]) : Infinity, startCol: m && m[1] ? colIndex(m[1]) : 1, endCol: m && m[3] ? colIndex(m[3]) : Infinity };
   }
   const entered = (cell) => (state.coerce && /^(true|false)$/i.test(String(cell)) ? String(cell).toUpperCase() : String(cell));
   async function fetchImpl(input, init = {}) {
@@ -168,7 +168,7 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
       const gone = ranges.find((raw) => !state.tabs[parseRange(raw).tab]);
       if (gone) return reply(400, { error: { message: `Unable to parse range: ${gone}` } });
       const valueRanges = ranges.map((raw) => {
-        const { tab, startRow, endRow, startCol } = parseRange(raw);
+        const { tab, startRow, endRow, startCol, endCol } = parseRange(raw);
         const rows = state.tabs[tab];
         if (url.searchParams.get('majorDimension') === 'COLUMNS') {
           const column = rows.slice(startRow - 1).map((r) => (r[startCol - 1] ?? ''));
@@ -176,7 +176,14 @@ export function fakeGoogle(initialTabs = {}, { passThrough = null } = {}) {
           return { range: raw, values: [column] };
         }
         const firstOnly = /!1:1$/.test(decodeURIComponent(raw));
-        return { range: raw, values: rows.slice(startRow - 1, firstOnly ? 1 : endRow === Infinity ? undefined : endRow).map((r) => [...r]) };
+        const picked = rows.slice(startRow - 1, firstOnly ? 1 : endRow === Infinity ? undefined : endRow);
+        // A one-column range answers with that column only, empty trailing rows left off, as at Google.
+        if (startCol === endCol) {
+          const cells = picked.map((r) => ((r[startCol - 1] ?? '') === '' ? [] : [r[startCol - 1]]));
+          while (cells.length && !cells[cells.length - 1].length) cells.pop();
+          return { range: raw, values: cells };
+        }
+        return { range: raw, values: picked.map((r) => [...r]) };
       });
       return reply(200, { valueRanges });
     }
